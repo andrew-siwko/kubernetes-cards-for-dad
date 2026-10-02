@@ -83,7 +83,9 @@ const Spider = (() => {
   function dealStock() {
     setStatus('');
     if (state.stock.length === 0) return;
-    if (state.tableau.some((p) => p.length === 0)) {
+    // With fewer cards than columns the empties can't all be filled, so allow the deal.
+    const cardsInPlay = state.tableau.reduce((n, p) => n + p.length, 0);
+    if (cardsInPlay >= COLUMNS && state.tableau.some((p) => p.length === 0)) {
       setStatus('Fill every empty column before dealing more cards.');
       return;
     }
