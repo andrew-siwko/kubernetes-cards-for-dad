@@ -537,5 +537,5 @@ const Uno = (() => {
     newGame();
   }
 
-  return { start, newGame, undo };
+  return { start, newGame, undo, stop: clearAiTimer };
 })();

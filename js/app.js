@@ -1,5 +1,5 @@
 (() => {
-  const engines = { klondike: Klondike, spider: Spider, freecell: FreeCell, hearts: Hearts, uno: Uno };
+  const engines = { klondike: Klondike, spider: Spider, freecell: FreeCell, hearts: Hearts, fancyhearts: FancyHearts, uno: Uno };
   let current = null;
 
   const container = document.getElementById('game-container');
@@ -9,6 +9,7 @@
   const menuButtons = document.querySelectorAll('#menu button');
 
   function selectGame(name) {
+    if (current && current.stop) current.stop();
     current = engines[name];
     menuButtons.forEach((b) => b.classList.toggle('active', b.dataset.game === name));
     current.start(container, statusEl);
