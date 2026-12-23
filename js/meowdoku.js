@@ -19,6 +19,7 @@ const Meowdoku = (() => {
       : n <= 12 ? { alpha: 1.3, minSize: 2 }
         : n <= 16 ? { alpha: 1.7, minSize: 3 } : { alpha: 2, minSize: 3 });
   const STORE_KEY = 'meowdoku-options';
+  const GAME_KEY = 'meowdoku-game';
   const EMPTY = 0, MARK = 1, CAT = 2;
 
   let root, statusEl, state, timerId, active = false;
@@ -36,6 +37,45 @@ const Meowdoku = (() => {
 
   function saveOptions() {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(options)); } catch (e) { /* ignore */ }
+  }
+
+  // ---------- saved game (survives a reload) ----------
+
+  // The game in progress is saved after every move and each timer tick. Time counts only
+  // while the page is open, so it's stored as elapsed milliseconds.
+  function saveGame() {
+    if (!state) return;
+    try {
+      if (state.finishedAt) { localStorage.removeItem(GAME_KEY); return; }
+      const { n, region, cats, cells, locked, history, hints, lives } = state;
+      localStorage.setItem(GAME_KEY, JSON.stringify({
+        n, region, cats, cells, locked, history, hints, lives,
+        wrong: [...state.wrong],
+        elapsed: Date.now() - state.startedAt,
+      }));
+    } catch (e) { /* storage full or blocked: keep playing unsaved */ }
+  }
+
+  function loadGame() {
+    try {
+      const g = JSON.parse(localStorage.getItem(GAME_KEY) || 'null');
+      const n = g && g.n;
+      const okArray = (a, len) => Array.isArray(a) && a.length === len;
+      if (!(n >= MIN_LEVEL && n <= MAX_LEVEL) || !okArray(g.region, n * n) || !okArray(g.cats, n) ||
+          !okArray(g.cells, n * n) || !okArray(g.locked, n * n) || !(g.lives > 0)) return null;
+      return {
+        n, region: g.region, cats: g.cats, cells: g.cells, locked: g.locked,
+        history: Array.isArray(g.history) ? g.history : [],
+        wrong: new Set(g.wrong || []),
+        hints: g.hints || 0,
+        lives: g.lives,
+        result: null,
+        startedAt: Date.now() - (g.elapsed || 0),
+        finishedAt: null,
+      };
+    } catch (e) {
+      return null;
+    }
   }
 
   function setStatus(msg) {
@@ -372,8 +412,19 @@ const Meowdoku = (() => {
     render();
   }
 
-  // Single click: toggle an "off-limits" mark.
+  // We spot double-clicks ourselves: iPad browsers don't reliably send dblclick for a double-tap.
+  const DOUBLE_TAP_MS = 400;
+  let lastTap = { idx: -1, at: 0 };
+
+  // Single click: toggle an "off-limits" mark. A second click on the same square soon after places a cat.
   function onCellClick(idx) {
+    const now = Date.now();
+    if (lastTap.idx === idx && now - lastTap.at < DOUBLE_TAP_MS) {
+      lastTap = { idx: -1, at: 0 };
+      onCellDblClick(idx);
+      return;
+    }
+    lastTap = { idx, at: now };
     if (state.finishedAt || state.locked[idx]) return;
     const v = state.cells[idx];
     if (v === CAT) return;
@@ -381,17 +432,14 @@ const Meowdoku = (() => {
     afterChange();
   }
 
-  // Double click: place a cat (or take one away). The two clicks before it cancel out, so drop them.
+  // Double click: place a cat (or take one away). Undo the mark the first click just toggled.
   function onCellDblClick(idx) {
     if (state.finishedAt || state.locked[idx]) return;
     const h = state.history;
-    const now = Date.now();
-    for (let k = 0; k < 2; k++) {
-      const last = h[h.length - 1];
-      if (last && last.click && last.idx === idx && now - last.at < 1000) {
-        state.cells[idx] = last.prev;
-        h.pop();
-      }
+    const last = h[h.length - 1];
+    if (last && last.click && last.idx === idx && Date.now() - last.at < 1000) {
+      state.cells[idx] = last.prev;
+      h.pop();
     }
     if (state.cells[idx] === CAT) {
       setCell(idx, EMPTY);
@@ -504,6 +552,7 @@ const Meowdoku = (() => {
     timerId = setInterval(() => {
       const el = root && root.querySelector('.meow-timer');
       if (el && state && !state.finishedAt) el.textContent = '⏱ ' + formatTime(Date.now() - state.startedAt);
+      saveGame();
     }, 1000);
   }
 
@@ -572,13 +621,13 @@ const Meowdoku = (() => {
       if (v === CAT) cell.innerHTML = '<span class="meow-cat">🐱</span>';
       else if (v === MARK) cell.innerHTML = '<span class="meow-mark">✕</span>';
       cell.addEventListener('click', () => onCellClick(idx));
-      cell.addEventListener('dblclick', (e) => { e.preventDefault(); onCellDblClick(idx); });
       grid.appendChild(cell);
     }
     return grid;
   }
 
   function render() {
+    saveGame();
     root.innerHTML = '';
     const board = document.createElement('div');
     board.className = 'meow-board';
@@ -612,6 +661,10 @@ const Meowdoku = (() => {
     root = container;
     statusEl = statusElement;
     active = true;
+    if (!state) {
+      state = loadGame();
+      if (state) setStatus(`Welcome back! Picking up Level ${state.n} where you left off. 🐾`);
+    }
     if (state) {
       render();
       if (!state.finishedAt) startTimer();

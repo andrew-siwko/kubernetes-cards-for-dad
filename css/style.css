@@ -1065,6 +1065,7 @@ h1 {
 .meow-loading { text-align: center; font-size: 1.4rem; padding: 60px 0; color: #cfe9d8; }
 
 .meow-grid {
+  touch-action: manipulation;
   --meow-cell: min(64px, calc((100vw - 60px) / 6));
   display: grid;
   border: 3px solid #2b1d10;
@@ -1087,6 +1088,9 @@ h1 {
   border-bottom: 1px solid rgba(43, 29, 16, 0.18);
   cursor: pointer;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
 }
 .meow-cell:hover { filter: brightness(0.94); }
