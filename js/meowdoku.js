@@ -1,35 +1,29 @@
+// Cats: an N x N grid split into N coloured regions. Place N cats so there is exactly
+// one cat in every row, every column and every colour, and no two cats touch (not even diagonally).
 const Meowdoku = (() => {
-  // Each size: n symbols, boxes of R rows x C columns (R * C === n).
-  const SIZES = {
-    6: { n: 6, R: 2, C: 3 },
-    10: { n: 10, R: 2, C: 5 },
-    20: { n: 20, R: 4, C: 5 },
-  };
-  // Most distinctive cats first, so small grids get the clearest set.
-  const CATS = [
-    '😺', '😹', '😻', '😼', '🙀', '😿',
-    '😾', '😽', '🐱', '😸',
-    '🐈', '🐈‍⬛', '🦁', '🐯', '🐆', '🐅', '🐾', '🧶', '🐟', '🐭',
+  const SIZES = [6, 10, 20];
+  // Clearly different pastel colours; regions are also outlined, so neighbours always read apart.
+  const COLORS = [
+    '#f4a6a6', '#a8d5f2', '#b9e4a6', '#f7d48a', '#d3b5ec', '#f5b98c', '#9fe0d6', '#f2b6d8',
+    '#d6d6a0', '#b4c3f5', '#e8c9a8', '#c9f0b8', '#f0e1a0', '#c7a6c9', '#a6c9b8', '#f9c9c9',
+    '#bcd9e8', '#dcb98a', '#cfe8f7', '#e5b3f0',
   ];
-  // Fraction of cells we try to empty, per difficulty.
-  const DIFFICULTY = { easy: 0.42, medium: 0.55, hard: 0.68 };
-  const GEN_TIME_MS = { 6: 300, 10: 1200, 20: 2500 };
-  const NODE_BUDGET = { 6: 20000, 10: 20000, 20: 6000 };
+  const GEN_TIME_MS = { 6: 400, 10: 1200, 20: 2500 };
+  const GROWTH = { 6: { alpha: 1, minSize: 2 }, 10: { alpha: 1.3, minSize: 2 }, 20: { alpha: 2, minSize: 3 } };
+  const NODE_BUDGET = { 6: 20000, 10: 40000, 20: 200000 };
   const STORE_KEY = 'meowdoku-options';
+  const EMPTY = 0, MARK = 1, CAT = 2;
 
-  let root, statusEl, state, timerId, keyHandler, active = false;
+  let root, statusEl, state, timerId, active = false;
   let options = loadOptions();
 
   function loadOptions() {
-    const defaults = { size: 6, difficulty: 'easy', numbers: false };
     try {
-      const saved = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
-      const o = { ...defaults, ...saved };
-      if (!SIZES[o.size]) o.size = 6;
-      if (!DIFFICULTY[o.difficulty]) o.difficulty = 'easy';
+      const o = { size: 6, ...JSON.parse(localStorage.getItem(STORE_KEY) || '{}') };
+      if (!SIZES.includes(o.size)) o.size = 6;
       return o;
     } catch (e) {
-      return defaults;
+      return { size: 6 };
     }
   }
 
@@ -41,10 +35,14 @@ const Meowdoku = (() => {
     statusEl.textContent = msg || '';
   }
 
+  function rand(k) {
+    return Math.floor(Math.random() * k);
+  }
+
   function shuffled(arr) {
     const a = arr.slice();
     for (let i = a.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
+      const j = rand(i + 1);
       [a[i], a[j]] = [a[j], a[i]];
     }
     return a;
@@ -56,221 +54,366 @@ const Meowdoku = (() => {
 
   // ---------- generation ----------
 
-  // A valid full grid from the classic pattern, then shuffled bands/stacks/rows/cols/symbols.
-  function fullGrid({ n, R, C }) {
-    const rows = [];
-    for (const band of shuffled(range(C))) for (const r of shuffled(range(R))) rows.push(band * R + r);
+  // A column for each row: all different, and neighbouring rows never within one column.
+  function randomPlacement(n) {
     const cols = [];
-    for (const stack of shuffled(range(R))) for (const c of shuffled(range(C))) cols.push(stack * C + c);
-    const symbols = shuffled(range(n));
-    const grid = new Array(n * n);
-    for (let r = 0; r < n; r++) {
-      for (let c = 0; c < n; c++) {
-        const rr = rows[r];
-        const cc = cols[c];
-        const v = (C * (rr % R) + Math.floor(rr / R) + cc) % n;
-        grid[r * n + c] = symbols[v] + 1; // 1..n, 0 = empty
+    const used = new Array(n).fill(false);
+    (function place(r) {
+      if (r === n) return true;
+      for (const c of shuffled(range(n))) {
+        if (used[c] || (r > 0 && Math.abs(c - cols[r - 1]) <= 1)) continue;
+        used[c] = true;
+        cols[r] = c;
+        if (place(r + 1)) return true;
+        used[c] = false;
       }
-    }
-    return grid;
+      return false;
+    })(0);
+    return cols;
   }
 
-  function popcount(x) {
-    x -= (x >>> 1) & 0x55555555;
-    x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
-    return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+  function neighbors4(idx, n) {
+    const r = Math.floor(idx / n), c = idx % n;
+    const out = [];
+    if (r > 0) out.push(idx - n);
+    if (r < n - 1) out.push(idx + n);
+    if (c > 0) out.push(idx - 1);
+    if (c < n - 1) out.push(idx + 1);
+    return out;
   }
 
-  // Counts solutions up to `limit`. Returns `limit` if the node budget runs out (treated as "not unique").
-  function countSolutions(grid, { n, R, C }, limit, budget) {
-    const g = grid.slice();
-    const rowM = new Array(n).fill(0);
-    const colM = new Array(n).fill(0);
-    const boxM = new Array(n).fill(0);
-    const boxOf = (r, c) => Math.floor(r / R) * R + Math.floor(c / C);
-    const empties = [];
-    for (let r = 0; r < n; r++) {
-      for (let c = 0; c < n; c++) {
-        const v = g[r * n + c];
-        if (!v) { empties.push(r * n + c); continue; }
-        const bit = 1 << (v - 1);
-        const b = boxOf(r, c);
-        if ((rowM[r] | colM[c] | boxM[b]) & bit) return 0;
-        rowM[r] |= bit; colM[c] |= bit; boxM[b] |= bit;
+  // Grow one region from each cat until the grid is covered; every region stays connected.
+  // Regions first reach `minSize`, then bigger regions grow faster (weight size^alpha):
+  // a mix of big and small regions is what makes a puzzle have only one answer.
+  function growRegions(n, cats, { alpha, minSize }) {
+    const region = new Array(n * n).fill(-1);
+    const size = new Array(n).fill(1);
+    const frontier = cats.map((c, r) => [r * n + c]);
+    cats.forEach((c, r) => { region[r * n + c] = r; });
+    let left = n * n - n;
+    while (left > 0) {
+      const growing = range(n).filter((g) => frontier[g].length);
+      const small = growing.filter((g) => size[g] < minSize);
+      const pool = small.length ? small : growing;
+      const weights = pool.map((g) => (small.length ? 1 : Math.pow(size[g], alpha)));
+      let x = Math.random() * weights.reduce((t, w) => t + w, 0);
+      let k = 0;
+      while (k < pool.length - 1 && x >= weights[k]) x -= weights[k++];
+      const g = pool[k];
+      const fi = rand(frontier[g].length);
+      const open = neighbors4(frontier[g][fi], n).filter((j) => region[j] === -1);
+      if (!open.length) {
+        frontier[g][fi] = frontier[g][frontier[g].length - 1];
+        frontier[g].pop();
+        continue;
       }
+      const j = open[rand(open.length)];
+      region[j] = g;
+      size[g]++;
+      frontier[g].push(j);
+      left--;
     }
-    const full = n === 32 ? -1 : (1 << n) - 1;
-    let count = 0;
+    return region;
+  }
+
+  // Finds up to `limit` solutions (each one: the cat's column in every row). Returns { solutions, aborted }.
+  // Always branches on the row, column or colour with the fewest open squares left.
+  function solve(n, region, givens, limit, budget) {
+    const N = n * n;
+    const units = 3 * n;
+    const unitCells = range(units).map(() => []);
+    for (let i = 0; i < N; i++) {
+      unitCells[Math.floor(i / n)].push(i);
+      unitCells[n + (i % n)].push(i);
+      unitCells[2 * n + region[i]].push(i);
+    }
+    // Squares a cat on cell i rules out: its row, column, colour and the 8 around it.
+    const blocks = range(N).map((i) => {
+      const r = Math.floor(i / n), c = i % n;
+      const set = new Set([...unitCells[r], ...unitCells[n + c], ...unitCells[2 * n + region[i]]]);
+      for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+        const rr = r + dr, cc = c + dc;
+        if (rr >= 0 && rr < n && cc >= 0 && cc < n) set.add(rr * n + cc);
+      }
+      return [...set];
+    });
+    const avail = new Uint8Array(N).fill(1);
+    const done = new Uint8Array(units);
+    const cols = new Array(n).fill(-1);
+    const counts = new Int32Array(units);
+    const solutions = [];
     let nodes = 0;
     let aborted = false;
 
-    function solve(remaining) {
-      if (remaining === 0) { count++; return; }
-      if (++nodes > budget) { aborted = true; return; }
-      let best = -1, bestMask = 0, bestCount = 99;
-      for (let i = 0; i < remaining; i++) {
-        const idx = empties[i];
-        const r = Math.floor(idx / n), c = idx % n;
-        const mask = full & ~(rowM[r] | colM[c] | boxM[boxOf(r, c)]);
-        const k = popcount(mask);
-        if (k < bestCount) {
-          best = i; bestMask = mask; bestCount = k;
-          if (k <= 1) break;
-        }
-      }
-      if (bestCount === 0) return;
-      const idx = empties[best];
-      empties[best] = empties[remaining - 1];
-      empties[remaining - 1] = idx;
-      const r = Math.floor(idx / n), c = idx % n, b = boxOf(r, c);
-      let m = bestMask;
-      while (m) {
-        const bit = m & -m;
-        m ^= bit;
-        rowM[r] |= bit; colM[c] |= bit; boxM[b] |= bit;
-        solve(remaining - 1);
-        rowM[r] ^= bit; colM[c] ^= bit; boxM[b] ^= bit;
-        if (count >= limit || aborted) break;
-      }
-      empties[remaining - 1] = empties[best];
-      empties[best] = idx;
+    function put(i) {
+      const cleared = [];
+      for (const j of blocks[i]) if (avail[j]) { avail[j] = 0; cleared.push(j); }
+      const r = Math.floor(i / n), c = i % n;
+      done[r] = done[n + c] = done[2 * n + region[i]] = 1;
+      cols[r] = c;
+      return cleared;
     }
 
-    solve(empties.length);
-    return aborted ? limit : count;
+    function take(i, cleared) {
+      for (const j of cleared) avail[j] = 1;
+      const r = Math.floor(i / n), c = i % n;
+      done[r] = done[n + c] = done[2 * n + region[i]] = 0;
+      cols[r] = -1;
+    }
+
+    let placed = 0;
+    for (let r = 0; r < n; r++) {
+      if (givens[r] < 0) continue;
+      const i = r * n + givens[r];
+      if (!avail[i]) return { solutions, aborted };
+      put(i);
+      placed++;
+    }
+
+    (function rec(k) {
+      if (k === n) { solutions.push(cols.slice()); return; }
+      if (++nodes > budget) { aborted = true; return; }
+      counts.fill(0);
+      for (let i = 0; i < N; i++) {
+        if (!avail[i]) continue;
+        counts[Math.floor(i / n)]++;
+        counts[n + (i % n)]++;
+        counts[2 * n + region[i]]++;
+      }
+      let best = -1;
+      for (let u = 0; u < units; u++) {
+        if (done[u]) continue;
+        if (counts[u] === 0) return;
+        if (best < 0 || counts[u] < counts[best]) best = u;
+      }
+      const options = unitCells[best].filter((i) => avail[i]);
+      const tried = [];
+      for (const i of options) {
+        if (!avail[i]) continue;
+        const cleared = put(i);
+        rec(k + 1);
+        take(i, cleared);
+        if (solutions.length >= limit || aborted) break;
+        avail[i] = 0; // later branches here can't use i again
+        tried.push(i);
+      }
+      for (const i of tried) avail[i] = 1;
+    })(placed);
+    return { solutions, aborted };
   }
 
-  function generate(size, difficulty) {
-    const dims = SIZES[size];
-    const n = dims.n;
-    const solution = fullGrid(dims);
-    const puzzle = solution.slice();
-    const target = Math.round(n * n * DIFFICULTY[difficulty]);
-    const deadline = Date.now() + GEN_TIME_MS[size];
-    let removed = 0;
-    for (const idx of shuffled(range(n * n))) {
-      if (removed >= target || Date.now() > deadline) break;
-      const keep = puzzle[idx];
-      puzzle[idx] = 0;
-      if (countSolutions(puzzle, dims, 2, NODE_BUDGET[size]) === 1) removed++;
-      else puzzle[idx] = keep;
+  function regionConnectedWithout(n, region, g, removed) {
+    const cells = [];
+    for (let i = 0; i < n * n; i++) if (region[i] === g && i !== removed) cells.push(i);
+    if (!cells.length) return false;
+    const seen = new Set([cells[0]]);
+    const stack = [cells[0]];
+    while (stack.length) {
+      const i = stack.pop();
+      for (const j of neighbors4(i, n)) {
+        if (j !== removed && region[j] === g && !seen.has(j)) { seen.add(j); stack.push(j); }
+      }
     }
-    return { solution, puzzle };
+    return seen.size === cells.length;
+  }
+
+  // Reshape region borders until only our answer fits (with the starting cat in place).
+  // Any other answer puts a cat on a square that isn't ours; handing that square to a
+  // neighbouring region breaks that answer. Returns true once the answer is unique.
+  function reshape(n, region, cats, givens, budget, maxSteps, deadline) {
+    const catCells = new Set(cats.map((c, r) => r * n + c));
+    for (let step = 0; step < maxSteps && Date.now() < deadline; step++) {
+      const res = solve(n, region, givens, 2, budget);
+      if (res.aborted) return false;
+      const alt = res.solutions.find((sol) => sol.some((c, r) => c !== cats[r]));
+      if (!alt) return true;
+      const moves = [];
+      alt.forEach((c, r) => {
+        const idx = r * n + c;
+        if (catCells.has(idx)) return;
+        for (const j of neighbors4(idx, n)) {
+          if (region[j] !== region[idx]) moves.push([idx, region[j]]);
+        }
+      });
+      const move = shuffled(moves).find(([idx]) => regionConnectedWithout(n, region, region[idx], idx));
+      if (!move) return false; // this layout is stuck; start over with a fresh one
+      region[move[0]] = move[1];
+    }
+    return false;
+  }
+
+  function generate(n) {
+    const start = Date.now();
+    const budget = NODE_BUDGET[n];
+    let cats, region, givens;
+    // Try fresh layouts that need only one starting cat...
+    do {
+      cats = randomPlacement(n);
+      region = growRegions(n, cats, GROWTH[n]);
+      givens = new Array(n).fill(-1);
+      const first = rand(n);
+      givens[first] = cats[first];
+      if (reshape(n, region, cats, givens, budget, 8 * n, start + GEN_TIME_MS[n])) return { region, cats, givens };
+    } while (Date.now() < start + GEN_TIME_MS[n] * 0.7);
+
+    // ...then settle for a few more starting cats, reshaping a little after each one.
+    for (;;) {
+      if (reshape(n, region, cats, givens, budget, 2 * n, Date.now() + 400)) break;
+      const res = solve(n, region, givens, 2, budget * 4);
+      const alt = res.solutions.find((sol) => sol.some((c, r) => c !== cats[r]));
+      if (!res.aborted && !alt) break;
+      const rows = range(n).filter((r) => givens[r] < 0 && (!alt || alt[r] !== cats[r]));
+      if (!rows.length) break;
+      const r = rows[rand(rows.length)];
+      givens[r] = cats[r];
+    }
+    return { region, cats, givens };
   }
 
   // ---------- state ----------
 
   function newState() {
-    const size = options.size;
-    const dims = SIZES[size];
-    const { solution, puzzle } = generate(size, options.difficulty);
+    const n = options.size;
+    const { region, cats, givens } = generate(n);
+    const cells = new Array(n * n).fill(EMPTY);
+    const locked = new Array(n * n).fill(false);
+    givens.forEach((c, r) => {
+      if (c >= 0) { cells[r * n + c] = CAT; locked[r * n + c] = true; }
+    });
     return {
-      size,
-      dims,
-      solution,
-      given: puzzle.map((v) => v !== 0),
-      values: puzzle.slice(),
-      wrong: new Set(),
-      selected: puzzle.findIndex((v) => v === 0),
+      n, region, cats, cells, locked,
       history: [],
+      wrong: new Set(),
       hints: 0,
       startedAt: Date.now(),
       finishedAt: null,
     };
   }
 
+  function catList() {
+    const out = [];
+    state.cells.forEach((v, i) => { if (v === CAT) out.push(i); });
+    return out;
+  }
+
   function conflicts() {
-    const { n, R, C } = state.dims;
+    const { n, region } = state;
+    const cats = catList();
     const bad = new Set();
-    const groups = [];
-    for (let i = 0; i < n; i++) {
-      groups.push(range(n).map((c) => i * n + c));
-      groups.push(range(n).map((r) => r * n + i));
-      const br = Math.floor(i / R) * R; // box rows start
-      const bc = (i % R) * C; // box cols start
-      const cells = [];
-      for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) cells.push((br + r) * n + bc + c);
-      groups.push(cells);
-    }
-    for (const cells of groups) {
-      const seen = {};
-      for (const idx of cells) {
-        const v = state.values[idx];
-        if (!v) continue;
-        if (seen[v] !== undefined) { bad.add(idx); bad.add(seen[v]); } else seen[v] = idx;
+    for (let a = 0; a < cats.length; a++) {
+      for (let b = a + 1; b < cats.length; b++) {
+        const i = cats[a], j = cats[b];
+        const ri = Math.floor(i / n), ci = i % n, rj = Math.floor(j / n), cj = j % n;
+        if (ri === rj || ci === cj || region[i] === region[j] ||
+            (Math.abs(ri - rj) <= 1 && Math.abs(ci - cj) <= 1)) {
+          bad.add(i);
+          bad.add(j);
+        }
       }
     }
     return bad;
   }
 
-  function isSolved() {
-    return state.values.every((v, i) => v === state.solution[i]);
-  }
-
-  function place(value) {
-    if (state.finishedAt) return;
-    const idx = state.selected;
-    if (idx < 0 || state.given[idx]) return;
-    const prev = state.values[idx];
-    if (prev === value) value = 0; // tapping the same cat again clears it
-    state.history.push({ idx, prev, next: value });
-    state.values[idx] = value;
+  function setCell(idx, value, extra) {
+    const prev = state.cells[idx];
+    if (prev === value) return;
+    state.history.push({ idx, prev, next: value, at: Date.now(), ...extra });
+    state.cells[idx] = value;
     state.wrong.delete(idx);
-    afterChange();
   }
 
   function afterChange() {
-    if (isSolved()) {
+    const cats = catList();
+    if (cats.length === state.n && conflicts().size === 0) {
       state.finishedAt = Date.now();
       stopTimer();
       const hintText = state.hints ? ` with ${state.hints} hint${state.hints === 1 ? '' : 's'}` : '';
-      setStatus(`Purr-fect! 😻 Solved in ${formatTime(state.finishedAt - state.startedAt)}${hintText}.`);
+      setStatus(`Purr-fect! 😻 All ${state.n} cats are home. Solved in ${formatTime(state.finishedAt - state.startedAt)}${hintText}.`);
     } else {
-      const filled = state.values.every((v) => v);
-      setStatus(filled ? 'Every square is full, but some cats are in the wrong spot. 🙀' : '');
+      setStatus('');
     }
     render();
+  }
+
+  // Single click: toggle an "off-limits" mark.
+  function onCellClick(idx) {
+    if (state.finishedAt || state.locked[idx]) return;
+    const v = state.cells[idx];
+    if (v === CAT) return;
+    setCell(idx, v === MARK ? EMPTY : MARK, { click: true });
+    afterChange();
+  }
+
+  // Double click: place a cat (or take one away). The two clicks before it cancel out, so drop them.
+  function onCellDblClick(idx) {
+    if (state.finishedAt || state.locked[idx]) return;
+    const h = state.history;
+    const now = Date.now();
+    for (let k = 0; k < 2; k++) {
+      const last = h[h.length - 1];
+      if (last && last.click && last.idx === idx && now - last.at < 1000) {
+        state.cells[idx] = last.prev;
+        h.pop();
+      }
+    }
+    setCell(idx, state.cells[idx] === CAT ? EMPTY : CAT);
+    afterChange();
   }
 
   function undo() {
     if (!state || state.finishedAt) return;
     const last = state.history.pop();
     if (!last) { setStatus('Nothing to undo.'); return; }
-    state.values[last.idx] = last.prev;
+    state.cells[last.idx] = last.prev;
+    if (last.hint) state.locked[last.idx] = false;
     state.wrong.delete(last.idx);
-    state.selected = last.idx;
-    if (last.hint) state.given[last.idx] = false;
     setStatus('');
     render();
   }
 
   function hint() {
     if (state.finishedAt) return;
-    let idx = state.selected;
-    if (idx < 0 || state.given[idx] || state.values[idx] === state.solution[idx]) {
-      const open = range(state.values.length).filter((i) => state.values[i] !== state.solution[i]);
-      if (!open.length) return;
-      idx = open[Math.floor(Math.random() * open.length)];
+    const { n, cats } = state;
+    // Clear a wrong cat first; otherwise reveal a missing one.
+    const wrongCat = catList().find((i) => cats[Math.floor(i / n)] !== i % n);
+    if (wrongCat !== undefined) {
+      setCell(wrongCat, MARK);
+      state.hints++;
+      setStatus('That cat was in the wrong spot, so I moved it out. 🐾');
+      render();
+      return;
     }
-    state.history.push({ idx, prev: state.values[idx], next: state.solution[idx], hint: true });
-    state.values[idx] = state.solution[idx];
-    state.given[idx] = true;
-    state.wrong.delete(idx);
-    state.selected = idx;
+    const rows = range(n).filter((r) => state.cells[r * n + cats[r]] !== CAT);
+    if (!rows.length) return;
+    const r = rows[rand(rows.length)];
+    const idx = r * n + cats[r];
+    setCell(idx, CAT, { hint: true });
+    state.locked[idx] = true;
     state.hints++;
     afterChange();
   }
 
   function check() {
     if (state.finishedAt) return;
+    const { n, cats } = state;
     state.wrong = new Set();
-    state.values.forEach((v, i) => {
-      if (v && v !== state.solution[i]) state.wrong.add(i);
+    state.cells.forEach((v, i) => {
+      const isAnswer = cats[Math.floor(i / n)] === i % n;
+      if ((v === CAT && !isAnswer) || (v === MARK && isAnswer)) state.wrong.add(i);
     });
-    const left = state.values.filter((v) => !v).length;
+    const placed = catList().length;
     setStatus(state.wrong.size
-      ? `${state.wrong.size} cat${state.wrong.size === 1 ? ' is' : 's are'} in the wrong spot (marked in red).`
-      : `So far so good! ${left} empty square${left === 1 ? '' : 's'} to go. 😸`);
+      ? `${state.wrong.size} square${state.wrong.size === 1 ? ' is' : 's are'} wrong (marked in red).`
+      : `So far so good! ${placed} of ${n} cats placed. 😸`);
+    render();
+  }
+
+  function clearBoard() {
+    if (state.finishedAt) return;
+    state.cells.forEach((v, i) => {
+      if (!state.locked[i] && v !== EMPTY) setCell(i, EMPTY);
+    });
+    setStatus('');
     render();
   }
 
@@ -278,8 +421,7 @@ const Meowdoku = (() => {
 
   function formatTime(ms) {
     const s = Math.floor(ms / 1000);
-    const m = Math.floor(s / 60);
-    return `${m}:${String(s % 60).padStart(2, '0')}`;
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   }
 
   function stopTimer() {
@@ -296,10 +438,6 @@ const Meowdoku = (() => {
 
   // ---------- rendering ----------
 
-  function symbolColor(v, n) {
-    return `hsl(${Math.round(((v - 1) * 360) / n)}, 70%, 86%)`;
-  }
-
   function button(label, onClick, extraClass) {
     const b = document.createElement('button');
     b.className = 'toolbar-btn' + (extraClass ? ' ' + extraClass : '');
@@ -311,54 +449,19 @@ const Meowdoku = (() => {
   function renderToolbar() {
     const bar = document.createElement('div');
     bar.className = 'meow-toolbar';
-
     const sizes = document.createElement('div');
     sizes.className = 'meow-group';
-    for (const s of Object.keys(SIZES).map(Number)) {
+    for (const s of SIZES) {
       sizes.appendChild(button(`${s}×${s}`, () => {
         options.size = s;
         saveOptions();
         newGame();
-      }, s === state.size ? 'active' : ''));
+      }, s === state.n ? 'active' : ''));
     }
     bar.appendChild(sizes);
-
-    const diff = document.createElement('select');
-    diff.className = 'meow-select';
-    diff.title = 'Difficulty (applies to the next game)';
-    for (const d of Object.keys(DIFFICULTY)) {
-      const o = document.createElement('option');
-      o.value = d;
-      o.textContent = d[0].toUpperCase() + d.slice(1);
-      o.selected = d === options.difficulty;
-      diff.appendChild(o);
-    }
-    diff.addEventListener('change', () => {
-      options.difficulty = diff.value;
-      saveOptions();
-      newGame();
-    });
-    bar.appendChild(diff);
-
-    const numLabel = document.createElement('label');
-    numLabel.className = 'meow-check';
-    const num = document.createElement('input');
-    num.type = 'checkbox';
-    num.checked = options.numbers;
-    num.addEventListener('change', () => {
-      options.numbers = num.checked;
-      saveOptions();
-      render();
-    });
-    numLabel.append(num, ' Show numbers');
-    bar.appendChild(numLabel);
-
     bar.appendChild(button('💡 Hint', hint));
     bar.appendChild(button('✔ Check', check));
-    bar.appendChild(button('🧽 Erase', () => {
-      if (state.selected >= 0 && state.values[state.selected]) place(0);
-    }));
-
+    bar.appendChild(button('🧽 Clear', clearBoard));
     const timer = document.createElement('span');
     timer.className = 'meow-timer';
     timer.textContent = '⏱ ' + formatTime((state.finishedAt || Date.now()) - state.startedAt);
@@ -366,77 +469,30 @@ const Meowdoku = (() => {
     return bar;
   }
 
-  function symbolSpan(v, n) {
-    const span = document.createElement('span');
-    span.className = 'meow-cat';
-    span.textContent = CATS[v - 1];
-    const frag = document.createDocumentFragment();
-    frag.appendChild(span);
-    if (options.numbers) {
-      const num = document.createElement('span');
-      num.className = 'meow-num';
-      num.textContent = v;
-      frag.appendChild(num);
-    }
-    return frag;
-  }
-
   function renderGrid() {
-    const { n, R, C } = state.dims;
+    const { n, region } = state;
     const grid = document.createElement('div');
     grid.className = `meow-grid meow-size-${n}`;
     grid.style.gridTemplateColumns = `repeat(${n}, var(--meow-cell))`;
     const bad = conflicts();
-    const sel = state.selected;
-    const selR = sel >= 0 ? Math.floor(sel / n) : -1;
-    const selC = sel >= 0 ? sel % n : -1;
-    const selBox = sel >= 0 ? Math.floor(selR / R) * R + Math.floor(selC / C) : -1;
-    const selVal = sel >= 0 ? state.values[sel] : 0;
-
     for (let idx = 0; idx < n * n; idx++) {
       const r = Math.floor(idx / n), c = idx % n;
-      const v = state.values[idx];
       const cell = document.createElement('div');
       const cls = ['meow-cell'];
-      if (state.given[idx]) cls.push('given');
-      if ((c + 1) % C === 0 && c !== n - 1) cls.push('box-right');
-      if ((r + 1) % R === 0 && r !== n - 1) cls.push('box-bottom');
-      if (idx === sel) cls.push('selected');
-      else if (r === selR || c === selC || Math.floor(r / R) * R + Math.floor(c / C) === selBox) cls.push('peer');
-      if (v && v === selVal && idx !== sel) cls.push('same');
+      if (c < n - 1 && region[idx + 1] !== region[idx]) cls.push('wall-right');
+      if (r < n - 1 && region[idx + n] !== region[idx]) cls.push('wall-bottom');
+      if (state.locked[idx]) cls.push('given');
       if (bad.has(idx) || state.wrong.has(idx)) cls.push('conflict');
       cell.className = cls.join(' ');
-      if (v) {
-        cell.style.setProperty('--meow-tint', symbolColor(v, n));
-        cell.appendChild(symbolSpan(v, n));
-      }
-      cell.addEventListener('click', () => {
-        state.selected = idx;
-        render();
-      });
+      cell.style.background = COLORS[region[idx]];
+      const v = state.cells[idx];
+      if (v === CAT) cell.innerHTML = '<span class="meow-cat">🐱</span>';
+      else if (v === MARK) cell.innerHTML = '<span class="meow-mark">✕</span>';
+      cell.addEventListener('click', () => onCellClick(idx));
+      cell.addEventListener('dblclick', (e) => { e.preventDefault(); onCellDblClick(idx); });
       grid.appendChild(cell);
     }
     return grid;
-  }
-
-  function renderPalette() {
-    const { n } = state.dims;
-    const pal = document.createElement('div');
-    pal.className = 'meow-palette';
-    const counts = new Array(n + 1).fill(0);
-    state.values.forEach((v) => { if (v) counts[v]++; });
-    const selectable = state.selected >= 0 && !state.given[state.selected] && !state.finishedAt;
-    for (let v = 1; v <= n; v++) {
-      const b = document.createElement('button');
-      b.className = 'meow-pick' + (counts[v] >= n ? ' done' : '');
-      b.style.setProperty('--meow-tint', symbolColor(v, n));
-      b.disabled = !selectable;
-      b.title = `Cat #${v}` + (v <= 10 ? ` (key ${v % 10})` : '');
-      b.appendChild(symbolSpan(v, n));
-      b.addEventListener('click', () => place(v));
-      pal.appendChild(b);
-    }
-    return pal;
   }
 
   function render() {
@@ -445,41 +501,19 @@ const Meowdoku = (() => {
     board.className = 'meow-board';
     board.appendChild(renderToolbar());
     board.appendChild(renderGrid());
-    board.appendChild(renderPalette());
+    const placed = catList().length;
+    const count = document.createElement('div');
+    count.className = 'meow-count';
+    count.textContent = `🐱 ${placed} / ${state.n} cats placed`;
+    board.appendChild(count);
     root.appendChild(board);
-  }
-
-  // ---------- keyboard ----------
-
-  function onKey(e) {
-    if (!state || e.target.closest('select, input')) return;
-    const n = state.dims.n;
-    let sel = state.selected < 0 ? 0 : state.selected;
-    let r = Math.floor(sel / n), c = sel % n;
-    const moves = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
-    if (moves[e.key]) {
-      e.preventDefault();
-      r = (r + moves[e.key][0] + n) % n;
-      c = (c + moves[e.key][1] + n) % n;
-      state.selected = r * n + c;
-      render();
-    } else if (e.key === 'Backspace' || e.key === 'Delete') {
-      e.preventDefault();
-      if (state.values[sel]) place(0);
-    } else if (/^[0-9]$/.test(e.key)) {
-      const v = e.key === '0' ? 10 : Number(e.key);
-      if (v <= n) place(v);
-    } else if ((e.ctrlKey || e.metaKey) && e.key === 'z') {
-      e.preventDefault();
-      undo();
-    }
   }
 
   // ---------- engine API ----------
 
   function newGame() {
     stopTimer();
-    setStatus(`Herding ${options.size * options.size} cats… 🐈`);
+    setStatus('Herding cats… 🐈');
     root.innerHTML = '<div class="meow-loading">🐾 Making a new puzzle…</div>';
     // Let the browser paint the message before the (possibly slow) generation runs.
     setTimeout(() => {
@@ -495,8 +529,6 @@ const Meowdoku = (() => {
     root = container;
     statusEl = statusElement;
     active = true;
-    keyHandler = onKey;
-    document.addEventListener('keydown', keyHandler);
     if (state) {
       render();
       if (!state.finishedAt) startTimer();
@@ -508,11 +540,9 @@ const Meowdoku = (() => {
   function stop() {
     active = false;
     stopTimer();
-    if (keyHandler) document.removeEventListener('keydown', keyHandler);
-    keyHandler = null;
   }
 
-  const help = 'Fill the grid so every row, column and box has each cat exactly once. Click a square, then click a cat below (or press 1–9, 0 for 10). Arrow keys move.';
+  const help = 'Place one cat in every row, every column and every colour. Cats can\'t touch, not even corner to corner. Click a square to mark it off-limits (✕); double-click to place a cat.';
 
   return { start, newGame, undo, stop, help };
 })();
