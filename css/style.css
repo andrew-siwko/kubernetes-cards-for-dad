@@ -1072,8 +1072,9 @@ h1 {
   overflow: hidden;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
 }
-.meow-grid.meow-size-10 { --meow-cell: min(54px, calc((100vw - 60px) / 10)); }
-.meow-grid.meow-size-20 { --meow-cell: min(38px, calc((100vw - 60px) / 20)); }
+.meow-grid.lost .meow-cell:not(.given) .meow-cat { opacity: 0.6; }
+.meow-level { font-size: 1.2rem; font-weight: bold; color: var(--gold); }
+.meow-lives { font-size: 1.15rem; letter-spacing: 2px; }
 
 .meow-cell {
   position: relative;
