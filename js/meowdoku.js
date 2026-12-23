@@ -408,10 +408,37 @@ const Meowdoku = (() => {
     if (!state || state.finishedAt) return;
     const last = state.history.pop();
     if (!last) { setStatus('Nothing to undo.'); return; }
+    if (last.batch) {
+      for (const i of last.batch) state.cells[i] = EMPTY;
+      setStatus('');
+      render();
+      return;
+    }
     state.cells[last.idx] = last.prev;
     if (last.hint) state.locked[last.idx] = false;
     state.wrong.delete(last.idx);
     setStatus('');
+    render();
+  }
+
+  // Put a ✕ on every empty square a placed cat rules out: its row, column, colour and the 8 around it.
+  function fill() {
+    if (state.finishedAt) return;
+    const { n, region } = state;
+    const cats = catList();
+    if (!cats.length) { setStatus('Place a cat first, then Fill marks the squares it rules out.'); return; }
+    const filled = [];
+    state.cells.forEach((v, i) => {
+      if (v !== EMPTY) return;
+      const r = Math.floor(i / n), c = i % n;
+      const blocked = cats.some((j) => {
+        const rj = Math.floor(j / n), cj = j % n;
+        return r === rj || c === cj || region[i] === region[j] || (Math.abs(r - rj) <= 1 && Math.abs(c - cj) <= 1);
+      });
+      if (blocked) { state.cells[i] = MARK; filled.push(i); }
+    });
+    if (filled.length) state.history.push({ batch: filled });
+    setStatus(filled.length ? `Marked ${filled.length} square${filled.length === 1 ? '' : 's'} off-limits.` : 'Nothing new to mark.');
     render();
   }
 
@@ -510,6 +537,7 @@ const Meowdoku = (() => {
     }
     bar.appendChild(button('💡 Hint', hint));
     bar.appendChild(button('✔ Check', check));
+    bar.appendChild(button('✕ Fill', fill));
     bar.appendChild(button('🧽 Clear', clearBoard));
     bar.appendChild(timerEl());
     return bar;
