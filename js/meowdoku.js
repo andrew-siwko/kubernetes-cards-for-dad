@@ -594,7 +594,10 @@ const Meowdoku = (() => {
     const grid = root.querySelector('.meow-grid');
     if (!grid) return;
     const n = state.n;
-    const cell = Math.min(72, (root.clientWidth - 14) / n, Math.max(24, (root.clientHeight - 24) / n));
+    const css = getComputedStyle(root), border = grid.offsetWidth - grid.clientWidth;
+    const W = root.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - border;
+    const H = root.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom) - border;
+    const cell = Math.min(72, W / n, Math.max(24, H / n));
     grid.style.setProperty('--meow-cell', Math.floor(cell) + 'px');
   }
 
