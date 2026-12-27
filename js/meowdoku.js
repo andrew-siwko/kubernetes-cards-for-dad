@@ -22,7 +22,7 @@ const Meowdoku = (() => {
   const GAME_KEY = 'meowdoku-game';
   const EMPTY = 0, MARK = 1, CAT = 2;
 
-  let root, statusEl, state, timerId, active = false;
+  let root, ui, state, timerId, pausedAt = 0, observer = null, active = false;
   let options = loadOptions();
 
   function loadOptions() {
@@ -79,7 +79,7 @@ const Meowdoku = (() => {
   }
 
   function setStatus(msg) {
-    statusEl.textContent = msg || '';
+    ui.status(msg);
   }
 
   function rand(k) {
@@ -377,7 +377,7 @@ const Meowdoku = (() => {
       finish('won');
       const hintText = state.hints ? ` with ${state.hints} hint${state.hints === 1 ? '' : 's'}` : '';
       const next = options.level > state.n ? ` On to Level ${options.level}!` : ' That was the top level!';
-      setStatus(`Purr-fect! 😻 Level ${state.n} solved in ${formatTime(state.finishedAt - state.startedAt)}${hintText}.${next}`);
+      setStatus(`Purr-fect! 😻 Level ${state.n} solved in ${formatTime((state.finishedAt - state.startedAt) / 1000)}${hintText}.${next}`);
     } else {
       setStatus('');
     }
@@ -390,6 +390,7 @@ const Meowdoku = (() => {
     state.finishedAt = Date.now();
     stopTimer();
     const step = result === 'won' ? 1 : -1;
+    ui.record(result === 'won', (state.finishedAt - state.startedAt) / 1000);
     options.level = Math.min(MAX_LEVEL, Math.max(MIN_LEVEL, state.n + step));
     saveOptions();
   }
@@ -538,11 +539,6 @@ const Meowdoku = (() => {
 
   // ---------- timer ----------
 
-  function formatTime(ms) {
-    const s = Math.floor(ms / 1000);
-    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-  }
-
   function stopTimer() {
     if (timerId) { clearInterval(timerId); timerId = null; }
   }
@@ -550,61 +546,17 @@ const Meowdoku = (() => {
   function startTimer() {
     stopTimer();
     timerId = setInterval(() => {
-      const el = root && root.querySelector('.meow-timer');
-      if (el && state && !state.finishedAt) el.textContent = '⏱ ' + formatTime(Date.now() - state.startedAt);
+      ui.refresh();
       saveGame();
     }, 1000);
   }
 
   // ---------- rendering ----------
 
-  function button(label, onClick, extraClass) {
-    const b = document.createElement('button');
-    b.className = 'toolbar-btn' + (extraClass ? ' ' + extraClass : '');
-    b.textContent = label;
-    b.addEventListener('click', onClick);
-    return b;
-  }
-
-  function renderToolbar() {
-    const bar = document.createElement('div');
-    bar.className = 'meow-toolbar';
-    const level = document.createElement('span');
-    level.className = 'meow-level';
-    level.textContent = `Level ${state.n}`;
-    bar.appendChild(level);
-    const lives = document.createElement('span');
-    lives.className = 'meow-lives';
-    lives.title = `${state.lives} of ${LIVES} lives left`;
-    lives.textContent = '❤️'.repeat(state.lives) + '🤍'.repeat(LIVES - state.lives);
-    bar.appendChild(lives);
-    if (state.finishedAt) {
-      const label = state.result === 'won' ? `▶ Level ${options.level}` : `↻ Level ${options.level}`;
-      bar.appendChild(button(label, newGame, 'active'));
-      bar.appendChild(timerEl());
-      return bar;
-    }
-    bar.appendChild(button('💡 Hint', hint));
-    bar.appendChild(button('✔ Check', check));
-    bar.appendChild(button('✕ Fill', fill));
-    bar.appendChild(button('🧽 Clear', clearBoard));
-    bar.appendChild(timerEl());
-    return bar;
-  }
-
-  function timerEl() {
-    const timer = document.createElement('span');
-    timer.className = 'meow-timer';
-    timer.textContent = '⏱ ' + formatTime((state.finishedAt || Date.now()) - state.startedAt);
-    return timer;
-  }
-
   function renderGrid() {
     const { n, region } = state;
     const grid = document.createElement('div');
     grid.className = 'meow-grid' + (state.result === 'lost' ? ' lost' : '');
-    const px = Math.max(30, Math.min(64, Math.round(600 / n)));
-    grid.style.setProperty('--meow-cell', `min(${px}px, calc((100vw - 60px) / ${n}))`);
     grid.style.gridTemplateColumns = `repeat(${n}, var(--meow-cell))`;
     const bad = conflicts();
     for (let idx = 0; idx < n * n; idx++) {
@@ -628,17 +580,22 @@ const Meowdoku = (() => {
 
   function render() {
     saveGame();
-    root.innerHTML = '';
+    root.replaceChildren();
     const board = document.createElement('div');
     board.className = 'meow-board';
-    board.appendChild(renderToolbar());
     board.appendChild(renderGrid());
-    const placed = catList().length;
-    const count = document.createElement('div');
-    count.className = 'meow-count';
-    count.textContent = `🐱 ${placed} / ${state.n} cats placed`;
-    board.appendChild(count);
     root.appendChild(board);
+    layout();
+    ui.refresh();
+  }
+
+  // The whole grid fits the screen, unless that would make the squares too small to tap.
+  function layout() {
+    const grid = root.querySelector('.meow-grid');
+    if (!grid) return;
+    const n = state.n;
+    const cell = Math.min(72, (root.clientWidth - 14) / n, Math.max(24, (root.clientHeight - 24) / n));
+    grid.style.setProperty('--meow-cell', Math.floor(cell) + 'px');
   }
 
   // ---------- engine API ----------
@@ -650,17 +607,21 @@ const Meowdoku = (() => {
     // Let the browser paint the message before the (possibly slow) generation runs.
     setTimeout(() => {
       state = newState();
-      if (!active) return; // user switched to another game meanwhile
+      if (!active) { pausedAt = Date.now(); saveGame(); return; } // user switched to another game meanwhile
       setStatus('');
       render();
       startTimer();
     }, 30);
   }
 
-  function start(container, statusElement) {
+  function start(container, shell) {
     root = container;
-    statusEl = statusElement;
+    ui = shell;
     active = true;
+    if (!observer) observer = new ResizeObserver(layout);
+    observer.observe(root);
+    if (state && pausedAt) state.startedAt += Date.now() - pausedAt; // the clock stops while you're away
+    pausedAt = 0;
     if (!state) {
       state = loadGame();
       if (state) setStatus(`Welcome back! Picking up Level ${state.n} where you left off. 🐾`);
@@ -676,9 +637,35 @@ const Meowdoku = (() => {
   function stop() {
     active = false;
     stopTimer();
+    saveGame();
+    if (state && !state.finishedAt) pausedAt = Date.now();
+    if (observer) observer.disconnect();
   }
 
-  const help = 'Each level is a bigger grid. Three cats in the wrong spot and you drop a level. Place one cat in every row, every column and every colour. Cats can\'t touch, not even corner to corner. Click a square to mark it off-limits (✕); double-click to place a cat.';
+  const playing = () => !!state && !state.finishedAt;
 
-  return { start, newGame, undo, stop, help };
+  return {
+    start, stop, newGame, undo, hint,
+    canUndo: () => playing() && state.history.length > 0,
+    canHint: playing,
+    inProgress: () => playing() && state.history.length > 0,
+    info: () => (state ? [
+      ['Level', state.n],
+      ['Lives', '❤️'.repeat(state.lives) + '🤍'.repeat(LIVES - state.lives)],
+      ['Cats', `${catList().length}/${state.n}`],
+      ['Time', formatTime(((state.finishedAt || Date.now()) - state.startedAt) / 1000)],
+    ] : []),
+    actions: () => (!state ? [] : state.finishedAt
+      ? [{ label: `${state.result === 'won' ? '▶' : '↻'} Level ${options.level}`, run: newGame, primary: true }]
+      : [
+        { label: '✔ Check', run: check },
+        { label: '✕ Fill', run: fill },
+        { label: '🧽 Clear', run: clearBoard },
+      ]),
+    help: [
+      'Place one cat in every row, every column and every colour. Cats can\'t touch, not even corner to corner.',
+      'Tap a square to mark it off-limits (✕). Double-tap to place a cat.',
+      'Three cats in the wrong spot and you drop a level. Each level is a bigger grid.',
+    ],
+  };
 })();

@@ -2,39 +2,62 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Cards for Dad</title>
-<link rel="stylesheet" href="css/style.css?v=8">
+<meta name="description" content="Solitaire, Spider, FreeCell, Hearts, UNO and Cats. Works offline.">
+<meta name="theme-color" content="#0f4425">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Cards">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="css/style.css">
 </head>
 <body>
 <header>
   <h1>Cards for Dad</h1>
-  <nav id="menu">
-    <button data-game="klondike" class="active">Klondike</button>
-    <button data-game="spider">Spider</button>
-    <button data-game="freecell">FreeCell</button>
-    <button data-game="hearts">Hearts</button>
-    <button data-game="fancyhearts">Fancy Hearts</button>
-    <button data-game="uno">UNO</button>
-    <button data-game="meowdoku">Cats</button>
+  <nav id="menu" aria-label="Games">
+    <button type="button" data-game="klondike">Klondike</button>
+    <button type="button" data-game="spider">Spider</button>
+    <button type="button" data-game="freecell">FreeCell</button>
+    <button type="button" data-game="hearts">Hearts</button>
+    <button type="button" data-game="fancyhearts">Fancy Hearts</button>
+    <button type="button" data-game="uno">UNO</button>
+    <button type="button" data-game="meowdoku">Cats</button>
   </nav>
-  <div id="controls">
-    <button id="newGameBtn">New Game</button>
-    <button id="undoBtn">Undo</button>
-  </div>
+  <select id="gameSelect" aria-label="Choose a game"></select>
 </header>
-<p id="status" role="status"></p>
-<p class="help">Click a card to pick it up, then click where you want it to go. Click it again to put it back down.</p>
+<div id="controls" role="toolbar" aria-label="Game controls">
+  <button type="button" id="newGameBtn"><span class="ico" aria-hidden="true">＋</span><span>New</span></button>
+  <button type="button" id="undoBtn"><span class="ico" aria-hidden="true">↶</span><span>Undo</span></button>
+  <button type="button" id="hintBtn"><span class="ico" aria-hidden="true">💡</span><span>Hint</span></button>
+  <button type="button" id="optionsBtn"><span class="ico" aria-hidden="true">⚙</span><span>Options</span></button>
+  <button type="button" id="helpBtn"><span class="ico" aria-hidden="true">?</span><span>Help</span></button>
+</div>
+<div id="infobar">
+  <div id="chips"></div>
+  <p id="status" role="status"></p>
+  <div id="extras"></div>
+</div>
 <main id="game-container"></main>
+<div id="updateBar" hidden>
+  <span>A new version is ready.</span>
+  <button type="button" class="btn btn-gold" id="updateBtn">Update</button>
+</div>
 
-<script src="js/cards.js?v=8"></script>
-<script src="js/klondike.js?v=8"></script>
-<script src="js/spider.js?v=8"></script>
-<script src="js/freecell.js?v=8"></script>
-<script src="js/hearts.js?v=8"></script>
-<script src="js/fancyhearts.js?v=8"></script>
-<script src="js/uno.js?v=8"></script>
-<script src="js/meowdoku.js?v=8"></script>
-<script src="js/app.js?v=8"></script>
+<script src="js/cards.js"></script>
+<script src="js/faces.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/solitaire.js"></script>
+<script src="js/klondike.js"></script>
+<script src="js/spider.js"></script>
+<script src="js/freecell.js"></script>
+<script src="js/table.js"></script>
+<script src="js/hearts.js"></script>
+<script src="js/uno.js"></script>
+<script src="js/meowdoku.js"></script>
+<script src="js/app.js"></script>
+<script src="js/pwa.js"></script>
 </body>
 </html>

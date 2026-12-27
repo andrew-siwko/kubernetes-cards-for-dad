@@ -1,12 +1,13 @@
 const Uno = (() => {
-  const HUMAN = 0;
-  const NAMES = ['You', 'Left', 'Top', 'Right'];
+  const { HUMAN, says } = Table;
+  const NAMES = Table.PLAYERS.map((p) => p.name);
+  const GAME_KEY = 'cards.uno.game';
   const COLORS = ['red', 'yellow', 'green', 'blue'];
   const COLOR_SWATCH = { red: '#d1443c', yellow: '#e0c22b', green: '#3c9a4c', blue: '#2f6fd6' };
   const TARGET_SCORE = 500;
   const AI_DELAY_MS = 700;
 
-  let root, statusEl, state, aiTimer;
+  let ui, state, aiTimer;
 
   function buildDeck() {
     const deck = [];
@@ -23,15 +24,6 @@ const Uno = (() => {
     for (let k = 0; k < 4; k++) deck.push({ id: `wild-${id++}`, color: 'wild', type: 'wild' });
     for (let k = 0; k < 4; k++) deck.push({ id: `wild4-${id++}`, color: 'wild', type: 'wild4' });
     return deck;
-  }
-
-  function shuffleUno(deck) {
-    const d = deck.slice();
-    for (let i = d.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [d[i], d[j]] = [d[j], d[i]];
-    }
-    return d;
   }
 
   function cardLabel(card) {
@@ -62,7 +54,7 @@ const Uno = (() => {
   }
 
   function setStatus(msg) {
-    statusEl.textContent = msg || '';
+    ui.status(msg);
   }
 
   function clearAiTimer() {
@@ -99,7 +91,7 @@ const Uno = (() => {
     const top = match.discardPile.pop();
     const rest = match.discardPile.map((c) => ({ ...c, color: c.type === 'wild' || c.type === 'wild4' ? 'wild' : c.color }));
     match.discardPile = [top];
-    match.drawPile = shuffleUno(rest);
+    match.drawPile = shuffle(rest);
   }
 
   function drawOne(match, playerIndex) {
@@ -110,7 +102,7 @@ const Uno = (() => {
   }
 
   function dealRound(match) {
-    let deck = shuffleUno(buildDeck());
+    let deck = shuffle(buildDeck());
     const hands = [[], [], [], []];
     for (let r = 0; r < 7; r++) {
       for (let p = 0; p < 4; p++) hands[p].push(deck.pop());
@@ -126,7 +118,7 @@ const Uno = (() => {
     let starter = match.drawPile.pop();
     while (starter.type === 'wild4') {
       match.drawPile.unshift(starter);
-      match.drawPile = shuffleUno(match.drawPile);
+      match.drawPile = shuffle(match.drawPile);
       starter = match.drawPile.pop();
     }
     match.discardPile.push(starter);
@@ -142,9 +134,9 @@ const Uno = (() => {
         return;
       }
       match.currentColor = aiChooseColor(match.currentPlayer);
-      setStatus(`${NAMES[match.currentPlayer]} starts with ${match.currentColor}.`);
+      setStatus(`${says(match.currentPlayer, 'start', 'starts')} with ${match.currentColor}.`);
     } else if (starter.type === 'skip') {
-      setStatus(`${NAMES[match.currentPlayer]} is skipped to start.`);
+      setStatus(`${says(match.currentPlayer, 'are', 'is')} skipped to start.`);
       match.currentPlayer = advance(match, match.currentPlayer, 1);
     } else if (starter.type === 'reverse') {
       match.direction *= -1;
@@ -153,7 +145,7 @@ const Uno = (() => {
       const victim = match.currentPlayer;
       drawOne(match, victim);
       drawOne(match, victim);
-      setStatus(`${NAMES[victim]} draws 2 to start and is skipped.`);
+      setStatus(`${says(victim, 'draw 2 to start and are', 'draws 2 to start and is')} skipped.`);
       match.currentPlayer = advance(match, victim, 1);
     }
 
@@ -212,17 +204,22 @@ const Uno = (() => {
     if (match.scores[winner] >= TARGET_SCORE) {
       match.matchOver = true;
       match.phase = 'game-over';
-      setStatus(`${NAMES[winner]} wins the match with ${match.scores[winner]} points!`);
+      setStatus(`${says(winner, 'win', 'wins')} the match with ${match.scores[winner]} points!`);
+      ui.record(winner === HUMAN);
       render();
+      showScores();
       return;
     }
 
-    setStatus(`${NAMES[winner]} went out and scores ${points} points. Starting next round...`);
+    match.phase = 'round-over';
+    setStatus(`${says(winner, 'go out and score', 'goes out and scores')} ${points} points.`);
     render();
-    aiTimer = setTimeout(() => {
-      match.round += 1;
-      dealRound(match);
-    }, 2400);
+    showScores();
+  }
+
+  function nextRound() {
+    state.round += 1;
+    dealRound(state);
   }
 
   function finalizePlay(playerIndex, card, chosenColor) {
@@ -245,7 +242,7 @@ const Uno = (() => {
       state.currentColor = card.color;
     } else if (card.type === 'skip') {
       state.currentColor = card.color;
-      note = `${NAMES[next]} is skipped.`;
+      note = `${says(next, 'are', 'is')} skipped.`;
       next = advance(state, next, 1);
     } else if (card.type === 'reverse') {
       state.currentColor = card.color;
@@ -257,7 +254,7 @@ const Uno = (() => {
       const victim = next;
       drawOne(state, victim);
       drawOne(state, victim);
-      note = `${NAMES[victim]} draws 2 and is skipped.`;
+      note = `${says(victim, 'draw 2 and are', 'draws 2 and is')} skipped.`;
       next = advance(state, victim, 1);
     } else if (card.type === 'wild') {
       state.currentColor = chosenColor;
@@ -269,14 +266,14 @@ const Uno = (() => {
       drawOne(state, victim);
       drawOne(state, victim);
       drawOne(state, victim);
-      note = `${NAMES[playerIndex]} chose ${chosenColor}. ${NAMES[victim]} draws 4 and is skipped.`;
+      note = `${NAMES[playerIndex]} chose ${chosenColor}. ${says(victim, 'draw 4 and are', 'draws 4 and is')} skipped.`;
       next = advance(state, victim, 1);
     }
 
     state.currentPlayer = next;
     state.phase = 'playing';
     state.pendingWild = null;
-    setStatus(wentToOne ? `${NAMES[playerIndex]} has UNO! ${note}`.trim() : note);
+    setStatus(wentToOne ? `${says(playerIndex, 'have', 'has')} UNO! ${note}`.trim() : note);
     render();
     scheduleTurn();
   }
@@ -330,7 +327,7 @@ const Uno = (() => {
       aiTimer = setTimeout(() => playCard(p, drawn), AI_DELAY_MS);
       return;
     }
-    setStatus(`${NAMES[p]} draws a card.`);
+    setStatus(`${says(p, 'draw', 'draws')} a card.`);
     state.currentPlayer = advance(state, p, 1);
     render();
     scheduleTurn();
@@ -373,59 +370,18 @@ const Uno = (() => {
   }
 
   function render() {
-    root.innerHTML = '';
-    const board = document.createElement('div');
-    board.className = 'uno-board';
-
-    const scorebar = document.createElement('div');
-    scorebar.className = 'hearts-scorebar';
-    NAMES.forEach((name, i) => {
-      const chip = document.createElement('div');
-      chip.className = 'score-chip' + (state.phase !== 'game-over' && state.currentPlayer === i ? ' active' : '');
-      chip.textContent = `${name}: ${state.scores[i]} (${state.hands[i] ? state.hands[i].length : 0} cards)`;
-      scorebar.appendChild(chip);
+    save();
+    const seats = NAMES.map((_, p) => {
+      const count = state.hands[p].length;
+      const sub = h('div', 'seat-sub', count === 1 ? 'UNO!' : `${count} cards`);
+      return { sub, count, active: state.phase !== 'game-over' && state.phase !== 'round-over' && state.currentPlayer === p };
     });
-    board.appendChild(scorebar);
-
-    const seats = document.createElement('div');
-    seats.className = 'hearts-seats';
-
-    const top = document.createElement('div');
-    top.className = 'seat seat-top';
-    top.appendChild(opponentHand(2));
-    seats.appendChild(top);
-
-    const middleRow = document.createElement('div');
-    middleRow.className = 'seat-middle-row';
-
-    const left = document.createElement('div');
-    left.className = 'seat seat-left';
-    left.appendChild(opponentHand(1));
-    middleRow.appendChild(left);
-
-    const center = document.createElement('div');
-    center.className = 'trick-area uno-table';
-    center.appendChild(pilesView());
-    middleRow.appendChild(center);
-
-    const right = document.createElement('div');
-    right.className = 'seat seat-right';
-    right.appendChild(opponentHand(3));
-    middleRow.appendChild(right);
-
-    seats.appendChild(middleRow);
-    board.appendChild(seats);
-
-    const bottom = document.createElement('div');
-    bottom.className = 'seat seat-bottom';
-    bottom.appendChild(humanHand());
-    board.appendChild(bottom);
-
-    if (state.phase === 'choosing-color') {
-      board.appendChild(colorPicker());
-    }
-
-    root.appendChild(board);
+    Table.render({
+      seats,
+      centre: state.phase === 'choosing-color' ? colorPicker() : pilesView(),
+      cards: handCards(),
+    });
+    ui.refresh();
   }
 
   function pilesView() {
@@ -441,7 +397,7 @@ const Uno = (() => {
     }
     drawWrap.appendChild(drawCard);
     const drawLabel = document.createElement('div');
-    drawLabel.className = 'seat-label';
+    drawLabel.className = 'pile-label';
     drawLabel.textContent = `Draw (${state.drawPile.length})`;
     drawWrap.appendChild(drawLabel);
     wrap.appendChild(drawWrap);
@@ -451,53 +407,31 @@ const Uno = (() => {
     const top = topCard(state);
     if (top) discardWrap.appendChild(unoCardEl(top));
     const colorLabel = document.createElement('div');
-    colorLabel.className = 'seat-label';
+    colorLabel.className = 'pile-label';
     colorLabel.textContent = state.currentColor ? `Color: ${state.currentColor}` : '';
-    if (state.currentColor) colorLabel.style.color = COLOR_SWATCH[state.currentColor];
+    if (state.currentColor) colorLabel.style.setProperty('--swatch', COLOR_SWATCH[state.currentColor]);
     discardWrap.appendChild(colorLabel);
     wrap.appendChild(discardWrap);
 
     if (state.drawnCard) {
-      const passBtn = document.createElement('button');
-      passBtn.textContent = 'Pass';
-      passBtn.className = 'uno-pass-btn';
-      passBtn.addEventListener('click', passTurn);
-      wrap.appendChild(passBtn);
+      wrap.appendChild(ui.button('Pass', passTurn, true));
     }
 
     return wrap;
   }
 
-  function opponentHand(playerIndex) {
-    const wrap = document.createElement('div');
-    wrap.className = 'opponent-hand';
-    const row = document.createElement('div');
-    row.className = 'card-row';
-    const count = state.hands[playerIndex] ? state.hands[playerIndex].length : 0;
-    for (let i = 0; i < count; i++) {
-      row.appendChild(unoCardEl({ faceDown: true }));
-    }
-    wrap.appendChild(row);
-    const label = document.createElement('div');
-    label.className = 'seat-label';
-    label.textContent = `${NAMES[playerIndex]} (${count})${count === 1 ? ' UNO!' : ''}`;
-    wrap.appendChild(label);
-    return wrap;
-  }
-
-  function humanHand() {
-    const wrap = document.createElement('div');
-    wrap.className = 'human-hand';
-    const hand = state.hands[HUMAN] || [];
+  function handCards() {
     const canAct = state.phase === 'playing' && state.currentPlayer === HUMAN;
     const legal = canAct ? legalPlays(HUMAN) : [];
-    hand.forEach((card) => {
-      const playable = canAct && (state.drawnCard ? state.drawnCard.id === card.id : legal.some((c) => c.id === card.id));
-      const el = unoCardEl(card, { playable, selected: state.drawnCard && state.drawnCard.id === card.id });
+    return state.hands[HUMAN].map((card) => {
+      const drawn = !!state.drawnCard && state.drawnCard.id === card.id;
+      const playable = canAct && (state.drawnCard ? drawn : legal.some((c) => c.id === card.id));
+      const el = unoCardEl(card, { playable, selected: drawn });
+      if (canAct && !playable) el.classList.add('dim');
+      if (state.hintId === card.id) el.classList.add('hint');
       el.addEventListener('click', () => onHandCardClick(card));
-      wrap.appendChild(el);
+      return el;
     });
-    return wrap;
   }
 
   function colorPicker() {
@@ -514,6 +448,7 @@ const Uno = (() => {
       swatch.className = 'uno-color-swatch';
       swatch.style.background = COLOR_SWATCH[color];
       swatch.title = color;
+      swatch.setAttribute('aria-label', color);
       swatch.addEventListener('click', () => chooseColor(color));
       row.appendChild(swatch);
     });
@@ -521,8 +456,46 @@ const Uno = (() => {
     return overlay;
   }
 
-  function undo() {
-    setStatus("Uno can't be undone once a card is played.");
+  function hint() {
+    if (!canHint()) return;
+    if (!state.drawnCard && !legalPlays(HUMAN).length) {
+      setStatus('Hint: nothing matches, so draw a card.');
+      return;
+    }
+    state.hintId = (state.drawnCard || aiChooseCard(HUMAN)).id;
+    setStatus('Hint: try the glowing card.');
+    render();
+    state.hintId = null;
+  }
+
+  function canHint() {
+    return state.phase === 'playing' && state.currentPlayer === HUMAN;
+  }
+
+  function showScores() {
+    const over = state.phase === 'game-over';
+    const between = state.phase === 'round-over';
+    const tbl = h('table', 'scores');
+    const best = Math.max(...state.scores);
+    const head = h('tr'), row = h('tr', 'total');
+    NAMES.forEach((name, p) => {
+      head.appendChild(h('th', null, name));
+      row.appendChild(h('td', best && state.scores[p] === best ? 'leader' : null, state.scores[p]));
+    });
+    tbl.append(head, row);
+    const body = h('div');
+    body.append(tbl, h('p', 'muted', `First to ${TARGET_SCORE} wins. Going out scores the cards everyone else is holding.`));
+    ui.modal({
+      title: over ? 'Final scores' : between ? 'Round complete' : 'Scores',
+      body,
+      actions: over ? [{ label: 'Close' }, { label: 'New Game', run: newGame, primary: true }]
+        : between ? [{ label: 'Next Round', run: nextRound, primary: true }] : undefined,
+    });
+  }
+
+  function save() {
+    if (state.phase === 'game-over') Store.remove(GAME_KEY);
+    else Store.set(GAME_KEY, state);
   }
 
   function newGame() {
@@ -531,11 +504,41 @@ const Uno = (() => {
     dealRound(state);
   }
 
-  function start(container, statusElement) {
-    root = container;
-    statusEl = statusElement;
-    newGame();
+  function start(container, shell) {
+    ui = shell;
+    clearAiTimer();
+    Table.start(container);
+    if (!state) state = Store.get(GAME_KEY, null);
+    if (!state || !state.hands || state.hands.length !== 4) { newGame(); return; }
+    render();
+    if (state.phase === 'playing') {
+      scheduleTurn();
+      if (state.drawnCard) setStatus('You drew a playable card — play it or pass.');
+    } else if (state.phase === 'choosing-color') setStatus('Pick a color.');
+    else showScores();
   }
 
-  return { start, newGame, undo, stop: clearAiTimer };
+  function stop() {
+    clearAiTimer();
+    Table.stop();
+  }
+
+  return {
+    start, stop, newGame, hint, canHint,
+    inProgress: () => !!state && state.phase !== 'game-over' && (state.round > 0 || state.discardPile.length > 1),
+    info: () => [
+      ['Round', state.round + 1],
+      ['Your score', state.scores[HUMAN]],
+      ['Play goes', state.direction === 1 ? '↻' : '↺'],
+    ],
+    actions: () => [
+      ...(state.phase === 'round-over' ? [{ label: 'Next Round', run: nextRound, primary: true }] : []),
+      { label: '📋 Scores', run: showScores },
+    ],
+    help: [
+      'Match the top card by colour, number or symbol. If you can\'t, tap the deck to draw.',
+      'Wild cards can go on anything, and you choose the next colour.',
+      `Get rid of all your cards to win the round. First to ${TARGET_SCORE} points wins the game.`,
+    ],
+  };
 })();

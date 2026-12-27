@@ -1,29 +1,162 @@
-(() => {
+// The shell around every game: menu, the five shared buttons, info chips, options, help, keyboard.
+const App = (() => {
   const engines = { klondike: Klondike, spider: Spider, freecell: FreeCell, hearts: Hearts, fancyhearts: FancyHearts, uno: Uno, meowdoku: Meowdoku };
-  let current = null;
+  const LAST_GAME = 'cards.lastGame';
+  let current = null, name = null;
 
-  const container = document.getElementById('game-container');
-  const statusEl = document.getElementById('status');
-  const newGameBtn = document.getElementById('newGameBtn');
-  const undoBtn = document.getElementById('undoBtn');
-  const menuButtons = document.querySelectorAll('#menu button');
-  const helpEl = document.querySelector('.help');
-  const defaultHelp = helpEl.textContent;
-
-  function selectGame(name) {
-    if (current && current.stop) current.stop();
-    current = engines[name];
-    menuButtons.forEach((b) => b.classList.toggle('active', b.dataset.game === name));
-    helpEl.textContent = current.help || defaultHelp;
-    current.start(container, statusEl);
-  }
-
-  menuButtons.forEach((btn) => {
-    btn.addEventListener('click', () => selectGame(btn.dataset.game));
+  const $ = (id) => document.getElementById(id);
+  const container = $('game-container');
+  const menuButtons = [...document.querySelectorAll('#menu button')];
+  const picker = $('gameSelect');
+  const titles = {};
+  menuButtons.forEach((b) => {
+    titles[b.dataset.game] = b.textContent;
+    const o = h('option', null, b.textContent);
+    o.value = b.dataset.game;
+    picker.appendChild(o);
   });
 
-  newGameBtn.addEventListener('click', () => current && current.newGame());
-  undoBtn.addEventListener('click', () => current && current.undo());
+  function selectGame(next) {
+    if (next === name) return;
+    if (current) current.stop();
+    name = next;
+    current = engines[name];
+    Store.set(LAST_GAME, name);
+    menuButtons.forEach((b) => {
+      b.classList.toggle('active', b.dataset.game === name);
+      b.toggleAttribute('aria-current', b.dataset.game === name);
+    });
+    picker.value = name;
+    document.title = `${titles[name]} · Cards for Dad`;
+    container.dataset.game = name;
+    UI.setGame(name);
+    container.replaceChildren();
+    current.start(container, UI);
+  }
 
-  selectGame('klondike');
+  // Redraws the buttons and chips to match the game. Games call this whenever something changes.
+  let extrasKey = '';
+  function refresh() {
+    $('undoBtn').disabled = !(current.canUndo && current.canUndo());
+    $('undoBtn').title = current.undo ? 'Undo (Ctrl+Z)' : 'Played cards can\'t be taken back in this game';
+    $('hintBtn').disabled = !current.canHint();
+    $('chips').replaceChildren(...current.info().map(([label, value]) => {
+      const c = h('span', 'chip');
+      c.append(h('small', null, label), h('b', null, value));
+      return c;
+    }));
+    // Rebuilt only when they differ, so the ticking clock can't swallow a tap.
+    const actions = current.actions();
+    const key = name + JSON.stringify(actions);
+    if (key === extrasKey) return;
+    extrasKey = key;
+    $('extras').replaceChildren(...actions.map((a) => {
+      const b = UI.button(a.label, () => {
+        const now = current.actions().find((x) => x.label === a.label);
+        if (now) now.run();
+      }, a.primary);
+      b.disabled = !!a.disabled;
+      return b;
+    }));
+  }
+
+  function newGame() {
+    if (!current.inProgress()) { current.newGame(); return; }
+    const actions = [{ label: 'Keep playing' }];
+    if (current.restart) actions.push({ label: 'Restart this deal', run: current.restart });
+    actions.push({ label: 'New Game', primary: true, run: () => { UI.record(false); current.newGame(); } });
+    UI.modal({ title: 'Start a new game?', body: 'The game you\'re playing will count as a loss.' +
+      (current.restart ? ' Restarting the same deal won\'t.' : ''), actions });
+  }
+
+  function showOptions() {
+    const body = h('div', 'fields');
+    const opts = current.options;
+    (opts ? opts.schema : []).forEach((f) => {
+      const row = h('label', 'field');
+      const text = h('span', null);
+      text.appendChild(h('b', null, f.label));
+      const desc = [f.desc, f.nextGame ? 'Starts with your next new game.' : ''].filter(Boolean).join(' ');
+      if (desc) text.appendChild(h('small', null, desc));
+      let input;
+      if (f.choices) {
+        input = h('select');
+        f.choices.forEach(([value, label]) => {
+          const o = h('option', null, label);
+          o.selected = opts.get()[f.key] === value;
+          input.appendChild(o);
+        });
+        input.addEventListener('change', () => opts.set(f.key, f.choices[input.selectedIndex][0]));
+      } else {
+        input = h('input');
+        input.type = 'checkbox';
+        input.checked = !!opts.get()[f.key];
+        input.addEventListener('change', () => opts.set(f.key, input.checked));
+      }
+      row.append(text, input);
+      body.appendChild(row);
+    });
+    if (!body.children.length) body.appendChild(h('p', null, 'This game has no options to change.'));
+    body.append(h('h3', null, 'Your record'), h('p', null, UI.statsLine(name)));
+    UI.modal({ title: `${titles[name]} options`, body, actions: [{ label: 'Done', primary: true }] });
+  }
+
+  function showHelp() {
+    const body = h('div');
+    const list = (items) => {
+      const ul = h('ul');
+      items.forEach((t) => ul.appendChild(h('li', null, t)));
+      body.appendChild(ul);
+    };
+    list(current.help);
+    if (current.restart) {
+      body.appendChild(h('h3', null, 'Moving cards'));
+      list([
+        'Drag a card, or tap it and then tap where it should go. Tap it again to put it back.',
+        ...(name === 'spider' ? [] : ['Double-tap a card to send it home. With a mouse, right-click sends home everything that can go.']),
+      ]);
+    }
+    body.appendChild(h('h3', null, 'Keyboard'));
+    list([`F2 new game · H hint · Esc close${current.undo ? ' · Ctrl+Z undo' : ''}${current.drawStock ? ' · D draw from the deck' : ''}`]);
+    const install = window.PWA && PWA.installHelp();
+    if (install) {
+      body.appendChild(h('h3', null, 'Install as an app'));
+      body.appendChild(install);
+    }
+    UI.modal({ title: `How to play ${titles[name]}`, body });
+  }
+
+  menuButtons.forEach((b) => b.addEventListener('click', () => selectGame(b.dataset.game)));
+  picker.addEventListener('change', () => { selectGame(picker.value); picker.blur(); });
+  $('newGameBtn').addEventListener('click', newGame);
+  $('undoBtn').addEventListener('click', () => current.undo && current.undo());
+  $('hintBtn').addEventListener('click', () => current.hint());
+  $('optionsBtn').addEventListener('click', showOptions);
+  $('helpBtn').addEventListener('click', showHelp);
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { UI.closeModal(); return; }
+    if (UI.isOpen() || e.target.closest('input, select')) return;
+    const key = e.key.toLowerCase();
+    if (e.key === 'F2') { e.preventDefault(); newGame(); }
+    else if ((e.ctrlKey || e.metaKey) && key === 'z') { e.preventDefault(); if (current.undo) current.undo(); }
+    else if (e.ctrlKey || e.metaKey || e.altKey) return;
+    else if (key === 'h' && current.canHint()) current.hint();
+    else if (key === 'd' && current.drawStock) current.drawStock();
+  });
+
+  // Phones can close an app in the background without warning: pause and save when hidden.
+  let paused = false;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && !paused) { paused = true; current.stop(); }
+    else if (!document.hidden && paused) { paused = false; current.start(container, UI); }
+  });
+  window.addEventListener('pagehide', () => { if (!paused) { paused = true; current.stop(); } });
+  window.addEventListener('pageshow', () => { if (paused && !document.hidden) { paused = false; current.start(container, UI); } });
+
+  UI.onRefresh(refresh);
+  const last = Store.get(LAST_GAME, 'klondike');
+  selectGame(engines[last] ? last : 'klondike');
+
+  return { select: selectGame };
 })();
