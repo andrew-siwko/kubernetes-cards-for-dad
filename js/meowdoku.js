@@ -461,7 +461,7 @@ const Meowdoku = (() => {
     const last = state.history.pop();
     if (!last) { setStatus('Nothing to undo.'); return; }
     if (last.batch) {
-      for (const i of last.batch) state.cells[i] = EMPTY;
+      last.batch.forEach((i, k) => { state.cells[i] = last.prev ? last.prev[k] : EMPTY; });
       setStatus('');
       render();
       return;
@@ -540,6 +540,95 @@ const Meowdoku = (() => {
     render();
   }
 
+  // The ✕s and cats you've put on one colour (not the cats you were given).
+  const clearable = (g) => range(state.n * state.n).filter((i) =>
+    state.region[i] === g && !state.locked[i] && state.cells[i] !== EMPTY);
+
+  // Empties one colour. A single Undo brings it all back.
+  function clearColor(g) {
+    const batch = clearable(g);
+    if (state.finishedAt || !batch.length) return;
+    state.history.push({ batch, prev: batch.map((i) => state.cells[i]) });
+    for (const i of batch) { state.cells[i] = EMPTY; state.wrong.delete(i); }
+    setStatus('');
+    render();
+  }
+
+  // ---------- colour menu ----------
+
+  // Opens on a right-click. iPads don't send one for a long press, so we time that ourselves.
+  const LONG_PRESS_MS = 500;
+  let menu = null, press = null, pressOpened = false;
+
+  function closeMenu() {
+    if (menu) menu.remove();
+    menu = null;
+  }
+
+  function openMenu(idx, x, y) {
+    closeMenu();
+    if (state.finishedAt) return;
+    const g = state.region[idx];
+    // A modal <dialog> covers the page, so a tap outside only closes the menu.
+    const box = menu = document.createElement('dialog');
+    box.className = 'meow-menu';
+    box.setAttribute('aria-label', 'Colour menu');
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.innerHTML = '<span class="meow-swatch"></span>Clear this colour';
+    item.firstChild.style.background = colorOf(g);
+    item.disabled = !clearable(g).length;
+    item.addEventListener('click', () => { closeMenu(); clearColor(g); });
+    box.appendChild(item);
+    // The finger that opened the menu may lift over it: only a fresh press (or the keyboard) counts.
+    let fresh = false;
+    box.addEventListener('pointerdown', () => { fresh = true; });
+    box.addEventListener('click', (e) => { if (!fresh && e.detail) e.stopPropagation(); }, true);
+    box.addEventListener('keydown', (e) => e.stopPropagation()); // no game shortcuts meanwhile
+    box.addEventListener('click', (e) => { if (e.target === box) closeMenu(); });
+    box.addEventListener('contextmenu', (e) => { e.preventDefault(); if (e.target === box) closeMenu(); });
+    box.addEventListener('close', () => { if (menu === box) closeMenu(); });
+    document.body.appendChild(box);
+    box.showModal();
+    box.style.left = Math.max(8, Math.min(x, innerWidth - box.offsetWidth - 8)) + 'px';
+    box.style.top = Math.max(8, Math.min(y, innerHeight - box.offsetHeight - 8)) + 'px';
+  }
+
+  function cancelPress() {
+    if (press) clearTimeout(press.timer);
+    press = null;
+  }
+
+  function watchPress(grid) {
+    const cellAt = (e) => [...grid.children].indexOf(e.target.closest('.meow-cell'));
+    grid.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      cancelPress();
+      const idx = cellAt(e);
+      if (idx >= 0 && !menu) openMenu(idx, e.clientX, e.clientY);
+    });
+    grid.addEventListener('pointerdown', (e) => {
+      cancelPress();
+      pressOpened = false;
+      const idx = cellAt(e);
+      if (e.pointerType === 'mouse' || !e.isPrimary || idx < 0) return;
+      const { clientX: x, clientY: y } = e;
+      press = { x, y, timer: setTimeout(() => {
+        press = null;
+        pressOpened = true;
+        openMenu(idx, x, y);
+      }, LONG_PRESS_MS) };
+    });
+    grid.addEventListener('pointermove', (e) => {
+      if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) cancelPress();
+    });
+    for (const type of ['pointerup', 'pointercancel']) grid.addEventListener(type, cancelPress);
+    // Lifting the finger after a long press can still send a click: don't let it mark the square.
+    grid.addEventListener('click', (e) => {
+      if (pressOpened) { pressOpened = false; e.stopPropagation(); }
+    }, true);
+  }
+
   // ---------- timer ----------
 
   function stopTimer() {
@@ -578,10 +667,13 @@ const Meowdoku = (() => {
       cell.addEventListener('click', () => onCellClick(idx));
       grid.appendChild(cell);
     }
+    watchPress(grid);
     return grid;
   }
 
   function render() {
+    closeMenu();
+    cancelPress();
     saveGame();
     const { scrollTop, scrollLeft } = root; // big grids can scroll: stay put after a move
     root.replaceChildren();
@@ -610,6 +702,8 @@ const Meowdoku = (() => {
   // ---------- engine API ----------
 
   function newGame() {
+    closeMenu();
+    cancelPress();
     stopTimer();
     setStatus(`Level ${options.level}: herding ${options.level} cats… 🐈`);
     root.innerHTML = '<div class="meow-loading">🐾 Making a new puzzle…</div>';
@@ -645,6 +739,8 @@ const Meowdoku = (() => {
 
   function stop() {
     active = false;
+    closeMenu();
+    cancelPress();
     stopTimer();
     saveGame();
     if (state && !state.finishedAt) pausedAt = Date.now();
@@ -674,6 +770,7 @@ const Meowdoku = (() => {
     help: [
       'Place one cat in every row, every column and every colour. Cats can\'t touch, not even corner to corner.',
       'Tap a square to mark it off-limits (✕). Double-tap to place a cat.',
+      'Right-click a square, or press and hold it, to clear everything you put on its colour.',
       'Three cats in the wrong spot and you drop a level. Each level is a bigger grid, and there is no last level.',
     ],
   };

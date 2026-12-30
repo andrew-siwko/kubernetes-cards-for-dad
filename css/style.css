@@ -533,6 +533,35 @@ button:disabled { opacity: 0.45; cursor: default; }
   line-height: 1;
 }
 
+.meow-menu {
+  position: fixed;
+  margin: 0;
+  padding: 6px;
+  border: 2px solid var(--gold);
+  border-radius: 10px;
+  background: #fdf8ec;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.meow-menu::backdrop { background: transparent; }
+.meow-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: #222;
+  font: inherit;
+  cursor: pointer;
+}
+.meow-menu button:hover:enabled { background: #ece2c8; }
+.meow-menu button:disabled { color: #767676; cursor: default; }
+.meow-swatch { width: 22px; height: 22px; border: 2px solid #2b1d10; border-radius: 4px; }
+
 /* ---------- screen sizes ---------- */
 
 /* Tablets and up: one bar, then one line of information, so the cards get the height. */
