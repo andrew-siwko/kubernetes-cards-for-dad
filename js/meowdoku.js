@@ -32,9 +32,12 @@ const Meowdoku = (() => {
     try {
       const saved = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
       const level = Number(saved.level);
-      return { level: Number.isInteger(level) && level >= MIN_LEVEL ? level : MIN_LEVEL };
+      return {
+        level: Number.isInteger(level) && level >= MIN_LEVEL ? level : MIN_LEVEL,
+        highlightBlanks: saved.highlightBlanks === true,
+      };
     } catch (e) {
-      return { level: MIN_LEVEL };
+      return { level: MIN_LEVEL, highlightBlanks: false };
     }
   }
 
@@ -645,6 +648,11 @@ const Meowdoku = (() => {
 
   // ---------- rendering ----------
 
+  // Green borders on the squares still empty, while there's a puzzle to solve.
+  function showBlanks(grid) {
+    grid.classList.toggle('show-blanks', options.highlightBlanks && !state.finishedAt);
+  }
+
   function renderGrid() {
     const { n, region } = state;
     const grid = document.createElement('div');
@@ -662,11 +670,13 @@ const Meowdoku = (() => {
       cell.className = cls.join(' ');
       cell.style.background = colorOf(region[idx]);
       const v = state.cells[idx];
+      if (v === EMPTY) cell.classList.add('blank');
       if (v === CAT) cell.innerHTML = '<span class="meow-cat">🐱</span>';
       else if (v === MARK) cell.innerHTML = '<span class="meow-mark">✕</span>';
       cell.addEventListener('click', () => onCellClick(idx));
       grid.appendChild(cell);
     }
+    showBlanks(grid);
     watchPress(grid);
     return grid;
   }
@@ -767,6 +777,16 @@ const Meowdoku = (() => {
         { label: '✕ Fill', run: fill },
         { label: '🧽 Clear', run: clearBoard },
       ]),
+    options: {
+      schema: [{ key: 'highlightBlanks', label: 'Highlight blanks', desc: 'Puts a green border on every empty square.' }],
+      get: () => options,
+      set: (key, value) => {
+        options = { ...options, [key]: value };
+        saveOptions();
+        const grid = root.querySelector('.meow-grid');
+        if (grid) showBlanks(grid);
+      },
+    },
     help: [
       'Place one cat in every row, every column and every colour. Cats can\'t touch, not even corner to corner.',
       'Tap a square to mark it off-limits (✕). Double-tap to place a cat.',
