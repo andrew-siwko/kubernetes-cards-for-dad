@@ -643,6 +643,14 @@ const Meowdoku = (() => {
       .filter((i) => region[i] !== region[idx] && cells[i] === EMPTY);
   }
 
+  // The other way round: the empty squares of idx's colour outside its row (or column), for when
+  // you know this colour's cat is in that line.
+  function colorOutsideLine(idx, isRow) {
+    const { n, region, cells } = state;
+    const line = (i) => (isRow ? Math.floor(i / n) : i % n);
+    return range(n * n).filter((i) => region[i] === region[idx] && line(i) !== line(idx) && cells[i] === EMPTY);
+  }
+
   // ---------- colour menu ----------
 
   // Opens on a right-click. iPads don't send one for a long press, so we time that ourselves.
@@ -673,9 +681,12 @@ const Meowdoku = (() => {
       item.addEventListener('click', () => { closeMenu(); run(); });
       box.appendChild(item);
     };
-    const row = othersInLine(idx, true), column = othersInLine(idx, false);
-    addItem('Mark row except for this color', row.length && !options.joey, () => markAll(row));
-    addItem('Mark column except for this color', column.length && !options.joey, () => markAll(column));
+    for (const [label, squares] of [
+      ['Mark row except for this color', othersInLine(idx, true)],
+      ['Mark column except for this color', othersInLine(idx, false)],
+      ['Mark color except for row', colorOutsideLine(idx, true)],
+      ['Mark color except for column', colorOutsideLine(idx, false)],
+    ]) addItem(label, squares.length && !options.joey, () => markAll(squares));
     addItem('Clear this color', clearable(g).length, () => clearColor(g));
     root.querySelectorAll('.meow-cell')[idx].classList.add('picked'); // shows which row and column
     // The finger that opened the menu may lift over it: only a fresh press (or the keyboard) counts.
@@ -884,7 +895,7 @@ const Meowdoku = (() => {
         { label: '🧽 Clear', run: clearBoard },
       ]),
     options: {
-      schema: [{ key: 'joey', label: 'Joey', desc: 'Hides all the lines on the board, softens the colors, and turns off Hint, Check, Fill, Blanks and the Mark row and column options.' }],
+      schema: [{ key: 'joey', label: 'Joey', desc: 'Hides all the lines on the board, softens the colors, and turns off Hint, Check, Fill, Blanks and the Mark options.' }],
       get: () => options,
       set: (key, value) => {
         options[key] = value;
@@ -895,7 +906,7 @@ const Meowdoku = (() => {
     help: [
       'Place one cat in every row, every column and every color. Cats can\'t touch, not even corner to corner.',
       'Tap a square to mark it off-limits (✕). Double-tap to place a cat.',
-      'Right-click a square, or press and hold it, for its color menu. Know which color holds a row\'s or column\'s cat? Mark the rest of that line off-limits. You can also clear everything you put on a color.',
+      'Right-click a square, or press and hold it, for its color menu. Know which color holds a row\'s or column\'s cat? Mark the rest of that line off-limits. Know which row or column holds a color\'s cat? Mark the rest of that color. You can also clear everything you put on a color.',
       'Tick Blanks to put a green border on every empty square.',
       'Three cats in the wrong spot and you drop a level. Each level is a bigger grid, and there is no last level.',
     ],
