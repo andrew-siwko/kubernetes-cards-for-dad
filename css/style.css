@@ -488,10 +488,13 @@ button:disabled { opacity: 0.45; cursor: default; }
 }
 
 /* ---------- Cats ---------- */
-.meow-board { display: flex; justify-content: center; }
+.meow-board { display: flex; }
+#game-container:has(.meow-grid) { overflow-x: auto; }
 .meow-loading { text-align: center; font-size: 1.4rem; padding: 60px 0; color: var(--pale); }
 .meow-grid {
   display: grid;
+  flex: none;
+  margin: 0 auto;
   border: 3px solid #2b1d10;
   border-radius: 6px;
   overflow: hidden;

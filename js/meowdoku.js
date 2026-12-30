@@ -2,8 +2,8 @@
 // one cat in every row, every column and every colour, and no two cats touch (not even diagonally).
 const Meowdoku = (() => {
   // The level is the grid size. 3x3 (and 2x2) can't be solved without cats touching, so start at 4.
+  // There is no top level: the grid just keeps growing.
   const MIN_LEVEL = 4;
-  const MAX_LEVEL = 20; // one colour per region
   const LIVES = 3;
   // Clearly different pastel colours; regions are also outlined, so neighbours always read apart.
   const COLORS = [
@@ -11,6 +11,9 @@ const Meowdoku = (() => {
     '#d6d6a0', '#b4c3f5', '#e8c9a8', '#c9f0b8', '#f0e1a0', '#c7a6c9', '#a6c9b8', '#f9c9c9',
     '#bcd9e8', '#dcb98a', '#cfe8f7', '#e5b3f0',
   ];
+  // Past the hand-picked colours, step round the colour wheel by the golden angle, in three strengths.
+  const colorOf = (g) => COLORS[g] ||
+    `hsl(${Math.round(g * 137.5) % 360} ${[75, 45, 90][g % 3]}% ${[80, 70, 88][g % 3]}%)`;
   // Generator tuning by grid size (see generate()).
   const genTimeMs = (n) => (n <= 8 ? 400 : n <= 12 ? 1200 : 2500);
   const nodeBudget = (n) => (n <= 8 ? 20000 : n <= 12 ? 40000 : 200000);
@@ -29,7 +32,7 @@ const Meowdoku = (() => {
     try {
       const saved = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
       const level = Number(saved.level);
-      return { level: level >= MIN_LEVEL && level <= MAX_LEVEL ? level : MIN_LEVEL };
+      return { level: Number.isInteger(level) && level >= MIN_LEVEL ? level : MIN_LEVEL };
     } catch (e) {
       return { level: MIN_LEVEL };
     }
@@ -61,7 +64,7 @@ const Meowdoku = (() => {
       const g = JSON.parse(localStorage.getItem(GAME_KEY) || 'null');
       const n = g && g.n;
       const okArray = (a, len) => Array.isArray(a) && a.length === len;
-      if (!(n >= MIN_LEVEL && n <= MAX_LEVEL) || !okArray(g.region, n * n) || !okArray(g.cats, n) ||
+      if (!(Number.isInteger(n) && n >= MIN_LEVEL) || !okArray(g.region, n * n) || !okArray(g.cats, n) ||
           !okArray(g.cells, n * n) || !okArray(g.locked, n * n) || !(g.lives > 0)) return null;
       return {
         n, region: g.region, cats: g.cats, cells: g.cells, locked: g.locked,
@@ -165,7 +168,8 @@ const Meowdoku = (() => {
 
   // Finds up to `limit` solutions (each one: the cat's column in every row). Returns { solutions, aborted }.
   // Always branches on the row, column or colour with the fewest open squares left.
-  function solve(n, region, givens, limit, budget) {
+  // Gives up (aborted) after `budget` steps or at `deadline`.
+  function solve(n, region, givens, limit, budget, deadline) {
     const N = n * n;
     const units = 3 * n;
     const unitCells = range(units).map(() => []);
@@ -219,7 +223,7 @@ const Meowdoku = (() => {
 
     (function rec(k) {
       if (k === n) { solutions.push(cols.slice()); return; }
-      if (++nodes > budget) { aborted = true; return; }
+      if (++nodes > budget || (nodes % 64 === 0 && Date.now() > deadline)) { aborted = true; return; }
       counts.fill(0);
       for (let i = 0; i < N; i++) {
         if (!avail[i]) continue;
@@ -270,7 +274,7 @@ const Meowdoku = (() => {
   function reshape(n, region, cats, givens, budget, maxSteps, deadline) {
     const catCells = new Set(cats.map((c, r) => r * n + c));
     for (let step = 0; step < maxSteps && Date.now() < deadline; step++) {
-      const res = solve(n, region, givens, 2, budget);
+      const res = solve(n, region, givens, 2, budget, deadline);
       if (res.aborted) return false;
       const alt = res.solutions.find((sol) => sol.some((c, r) => c !== cats[r]));
       if (!alt) return true;
@@ -306,7 +310,7 @@ const Meowdoku = (() => {
     // ...then settle for a few more starting cats, reshaping a little after each one.
     for (;;) {
       if (reshape(n, region, cats, givens, budget, 2 * n, Date.now() + 400)) break;
-      const res = solve(n, region, givens, 2, budget * 4);
+      const res = solve(n, region, givens, 2, budget * 4, Date.now() + 400);
       const alt = res.solutions.find((sol) => sol.some((c, r) => c !== cats[r]));
       if (!res.aborted && !alt) break;
       const rows = range(n).filter((r) => givens[r] < 0 && (!alt || alt[r] !== cats[r]));
@@ -376,8 +380,7 @@ const Meowdoku = (() => {
     if (cats.length === state.n && conflicts().size === 0) {
       finish('won');
       const hintText = state.hints ? ` with ${state.hints} hint${state.hints === 1 ? '' : 's'}` : '';
-      const next = options.level > state.n ? ` On to Level ${options.level}!` : ' That was the top level!';
-      setStatus(`Purr-fect! 😻 Level ${state.n} solved in ${formatTime((state.finishedAt - state.startedAt) / 1000)}${hintText}.${next}`);
+      setStatus(`Purr-fect! 😻 Level ${state.n} solved in ${formatTime((state.finishedAt - state.startedAt) / 1000)}${hintText}. On to Level ${options.level}!`);
     } else {
       setStatus('');
     }
@@ -391,7 +394,7 @@ const Meowdoku = (() => {
     stopTimer();
     const step = result === 'won' ? 1 : -1;
     ui.record(result === 'won', (state.finishedAt - state.startedAt) / 1000);
-    options.level = Math.min(MAX_LEVEL, Math.max(MIN_LEVEL, state.n + step));
+    options.level = Math.max(MIN_LEVEL, state.n + step);
     saveOptions();
   }
 
@@ -568,7 +571,7 @@ const Meowdoku = (() => {
       if (state.locked[idx]) cls.push('given');
       if (bad.has(idx) || state.wrong.has(idx)) cls.push('conflict');
       cell.className = cls.join(' ');
-      cell.style.background = COLORS[region[idx]];
+      cell.style.background = colorOf(region[idx]);
       const v = state.cells[idx];
       if (v === CAT) cell.innerHTML = '<span class="meow-cat">🐱</span>';
       else if (v === MARK) cell.innerHTML = '<span class="meow-mark">✕</span>';
@@ -580,12 +583,15 @@ const Meowdoku = (() => {
 
   function render() {
     saveGame();
+    const { scrollTop, scrollLeft } = root; // big grids can scroll: stay put after a move
     root.replaceChildren();
     const board = document.createElement('div');
     board.className = 'meow-board';
     board.appendChild(renderGrid());
     root.appendChild(board);
     layout();
+    root.scrollTop = scrollTop;
+    root.scrollLeft = scrollLeft;
     ui.refresh();
   }
 
@@ -597,7 +603,7 @@ const Meowdoku = (() => {
     const css = getComputedStyle(root), border = grid.offsetWidth - grid.clientWidth;
     const W = root.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - border;
     const H = root.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom) - border;
-    const cell = Math.min(72, W / n, Math.max(24, H / n));
+    const cell = Math.min(72, Math.max(16, W / n), Math.max(24, H / n));
     grid.style.setProperty('--meow-cell', Math.floor(cell) + 'px');
   }
 
@@ -668,7 +674,7 @@ const Meowdoku = (() => {
     help: [
       'Place one cat in every row, every column and every colour. Cats can\'t touch, not even corner to corner.',
       'Tap a square to mark it off-limits (✕). Double-tap to place a cat.',
-      'Three cats in the wrong spot and you drop a level. Each level is a bigger grid.',
+      'Three cats in the wrong spot and you drop a level. Each level is a bigger grid, and there is no last level.',
     ],
   };
 })();
