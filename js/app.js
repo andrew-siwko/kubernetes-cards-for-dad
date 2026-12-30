@@ -60,6 +60,7 @@ const App = (() => {
         const l = h('label', 'btn check'), input = h('input');
         input.type = 'checkbox';
         input.checked = a.checked;
+        input.disabled = !!a.disabled;
         input.addEventListener('change', run);
         l.append(input, a.label);
         return l;

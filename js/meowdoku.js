@@ -16,13 +16,72 @@ const Meowdoku = (() => {
     `hsl(${Math.round(g * 137.5) % 360} ${[75, 45, 90][g % 3]}% ${[80, 70, 88][g % 3]}%)`;
   // Joey mode keeps less than half of each colour's saturation, at about the same brightness.
   const JOEY_SATURATION = 0.4;
-  function colorOf(g) {
-    const color = fullColor(g);
-    if (!options.joey) return color;
-    if (color[0] !== '#') return color.replace(/ (\d+)%/, (m, s) => ` ${s * JOEY_SATURATION}%`);
-    const rgb = [1, 3, 5].map((k) => parseInt(color.slice(k, k + 2), 16));
+  function softRgb(g) {
+    let rgb;
+    if (COLORS[g]) {
+      rgb = [1, 3, 5].map((k) => parseInt(COLORS[g].slice(k, k + 2), 16));
+    } else {
+      const [hue, sat, light] = fullColor(g).match(/\d+/g).map(Number);
+      const amp = sat * Math.min(light, 100 - light) / 100;
+      rgb = [0, 8, 4].map((k) => {
+        const t = (k + hue / 30) % 12;
+        return 2.55 * (light - amp * Math.max(-1, Math.min(t - 3, 9 - t, 1)));
+      });
+    }
     const grey = 0.3 * rgb[0] + 0.59 * rgb[1] + 0.11 * rgb[2];
-    return `rgb(${rgb.map((v) => Math.round(grey + (v - grey) * JOEY_SATURATION)).join(', ')})`;
+    return rgb.map((v) => Math.round(grey + (v - grey) * JOEY_SATURATION));
+  }
+
+  // sRGB to CIELAB, where distance is how different two colours look.
+  function toLab(rgb) {
+    const [r, g, b] = rgb.map((v) => (v > 10 ? ((v / 255 + 0.055) / 1.055) ** 2.4 : v / 3295));
+    const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+    const x = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.9505);
+    const y = f(0.2126 * r + 0.7152 * g + 0.0722 * b);
+    const z = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.089);
+    return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+  }
+
+  // Joey mode has no lines between colours, so touching regions must look different: hand out
+  // soft colours, swapping any two (or one for a spare) whenever that sets neighbours further apart.
+  function joeyColors(n, region) {
+    const total = Math.max(n, COLORS.length);
+    const soft = range(total).map(softRgb);
+    const lab = soft.map(toLab);
+    const touching = range(n).map(() => new Set());
+    region.forEach((g, i) => {
+      for (const j of neighbors4(i, n)) if (region[j] !== g) touching[g].add(region[j]);
+    });
+    const pick = range(total); // pick[g] is region g's colour; past n they're spares
+    const clash = (g) => {
+      let sum = 0;
+      if (g < n) for (const other of touching[g]) {
+        const a = lab[pick[g]], b = lab[pick[other]];
+        sum += Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) ** -6;
+      }
+      return sum;
+    };
+    const swap = (g, k) => { [pick[g], pick[k]] = [pick[k], pick[g]]; };
+    for (let pass = 0, better = true; better && pass < 20; pass++) {
+      better = false;
+      for (let g = 0; g < n; g++) for (let k = g + 1; k < total; k++) {
+        const before = clash(g) + clash(k);
+        swap(g, k);
+        if (clash(g) + clash(k) < before * 0.9999) better = true;
+        else swap(g, k);
+      }
+    }
+    return pick.slice(0, n).map((c) => `rgb(${soft[c].join(', ')})`);
+  }
+
+  let joeyFor = null, joeyList = null; // worked out once per board
+  function colorOf(g) {
+    if (!options.joey) return fullColor(g);
+    if (joeyFor !== state.region) {
+      joeyFor = state.region;
+      joeyList = joeyColors(state.n, state.region);
+    }
+    return joeyList[g];
   }
   // Generator tuning by grid size (see generate()).
   const genTimeMs = (n) => (n <= 8 ? 400 : n <= 12 ? 1200 : 2500);
@@ -615,8 +674,8 @@ const Meowdoku = (() => {
       box.appendChild(item);
     };
     const row = othersInLine(idx, true), column = othersInLine(idx, false);
-    addItem('Mark row except for this color', row.length, () => markAll(row));
-    addItem('Mark column except for this color', column.length, () => markAll(column));
+    addItem('Mark row except for this color', row.length && !options.joey, () => markAll(row));
+    addItem('Mark column except for this color', column.length && !options.joey, () => markAll(column));
     addItem('Clear this color', clearable(g).length, () => clearColor(g));
     root.querySelectorAll('.meow-cell')[idx].classList.add('picked'); // shows which row and column
     // The finger that opened the menu may lift over it: only a fresh press (or the keyboard) counts.
@@ -685,8 +744,11 @@ const Meowdoku = (() => {
   // ---------- rendering ----------
 
   // Green borders on the squares still empty, while there's a puzzle to solve.
+  // Joey mode turns them off, but your choice is kept for when you leave it.
+  const blanksOn = () => options.highlightBlanks && !options.joey;
+
   function showBlanks(grid) {
-    grid.classList.toggle('show-blanks', options.highlightBlanks && !state.finishedAt);
+    grid.classList.toggle('show-blanks', blanksOn() && !state.finishedAt);
   }
 
   function toggleBlanks() {
@@ -805,7 +867,7 @@ const Meowdoku = (() => {
   return {
     start, stop, newGame, undo, hint,
     canUndo: () => playing() && state.history.length > 0,
-    canHint: playing,
+    canHint: () => playing() && !options.joey, // Joey mode is played without help
     inProgress: () => playing() && state.history.length > 0,
     info: () => (state ? [
       ['Level', state.n],
@@ -816,13 +878,13 @@ const Meowdoku = (() => {
     actions: () => (!state ? [] : state.finishedAt
       ? [{ label: `${state.result === 'won' ? '▶' : '↻'} Level ${options.level}`, run: newGame, primary: true }]
       : [
-        { label: '✔ Check', run: check },
-        { label: '✕ Fill', run: fill },
-        { label: 'Blanks', run: toggleBlanks, checked: options.highlightBlanks },
+        { label: '✔ Check', run: check, disabled: options.joey },
+        { label: '✕ Fill', run: fill, disabled: options.joey },
+        { label: 'Blanks', run: toggleBlanks, checked: blanksOn(), disabled: options.joey },
         { label: '🧽 Clear', run: clearBoard },
       ]),
     options: {
-      schema: [{ key: 'joey', label: 'Joey', desc: 'Hides the gridlines and softens the colors.' }],
+      schema: [{ key: 'joey', label: 'Joey', desc: 'Hides all the lines on the board, softens the colors, and turns off Hint, Check, Fill, Blanks and the Mark row and column options.' }],
       get: () => options,
       set: (key, value) => {
         options[key] = value;
