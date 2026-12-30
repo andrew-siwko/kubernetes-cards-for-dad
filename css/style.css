@@ -524,7 +524,11 @@ button:disabled { opacity: 0.45; cursor: default; }
 .meow-cell.wall-bottom { border-bottom: 3px solid #2b1d10; }
 .meow-cell.given { cursor: default; }
 .meow-cell.given .meow-cat { filter: drop-shadow(0 0 2px #fff); }
-.show-blanks .blank { box-shadow: inset 0 0 0 max(2px, calc(var(--meow-cell) * 0.05)) #0b7a2f; }
+/* Bright green stands apart from the dark region walls; the thin dark line sets it off from pale squares. */
+.show-blanks .blank {
+  --ring: max(2px, calc(var(--meow-cell) * 0.11));
+  box-shadow: inset 0 0 0 var(--ring) #00d455, inset 0 0 0 calc(var(--ring) + max(1px, calc(var(--meow-cell) * 0.025))) #063d18;
+}
 .meow-grid .meow-cell.conflict { box-shadow: inset 0 0 0 3px #d1443c; }
 .meow-cell.conflict .meow-mark { color: #d1443c; }
 
