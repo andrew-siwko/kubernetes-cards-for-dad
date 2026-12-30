@@ -485,16 +485,20 @@ const Meowdoku = (() => {
     const { n, region } = state;
     const cats = catList();
     if (!cats.length) { setStatus('Place a cat first, then Fill marks the squares it rules out.'); return; }
-    const filled = [];
-    state.cells.forEach((v, i) => {
-      if (v !== EMPTY) return;
+    markAll(range(n * n).filter((i) => {
       const r = Math.floor(i / n), c = i % n;
-      const blocked = cats.some((j) => {
+      return cats.some((j) => {
         const rj = Math.floor(j / n), cj = j % n;
         return r === rj || c === cj || region[i] === region[j] || (Math.abs(r - rj) <= 1 && Math.abs(c - cj) <= 1);
       });
-      if (blocked) { state.cells[i] = MARK; filled.push(i); }
-    });
+    }));
+  }
+
+  // Puts a ✕ on whichever of these squares are empty, as a single move.
+  function markAll(squares) {
+    if (state.finishedAt) return;
+    const filled = squares.filter((i) => state.cells[i] === EMPTY);
+    for (const i of filled) state.cells[i] = MARK;
     if (filled.length) state.history.push({ batch: filled });
     setStatus(filled.length ? `Marked ${filled.length} square${filled.length === 1 ? '' : 's'} off-limits.` : 'Nothing new to mark.');
     render();
@@ -560,6 +564,15 @@ const Meowdoku = (() => {
     render();
   }
 
+  // The empty squares in line with idx that aren't its colour. They can all be ruled out once
+  // you know that this row's (or column's) cat is on this colour.
+  function othersInLine(idx, isRow) {
+    const { n, region, cells } = state;
+    const r = Math.floor(idx / n), c = idx % n;
+    return range(n).map((k) => (isRow ? r * n + k : k * n + c))
+      .filter((i) => region[i] !== region[idx] && cells[i] === EMPTY);
+  }
+
   // ---------- colour menu ----------
 
   // Opens on a right-click. iPads don't send one for a long press, so we time that ourselves.
@@ -569,6 +582,8 @@ const Meowdoku = (() => {
   function closeMenu() {
     if (menu) menu.remove();
     menu = null;
+    const cell = root.querySelector('.picked');
+    if (cell) cell.classList.remove('picked');
   }
 
   function openMenu(idx, x, y) {
@@ -578,14 +593,21 @@ const Meowdoku = (() => {
     // A modal <dialog> covers the page, so a tap outside only closes the menu.
     const box = menu = document.createElement('dialog');
     box.className = 'meow-menu';
-    box.setAttribute('aria-label', 'Colour menu');
-    const item = document.createElement('button');
-    item.type = 'button';
-    item.innerHTML = '<span class="meow-swatch"></span>Clear this colour';
-    item.firstChild.style.background = colorOf(g);
-    item.disabled = !clearable(g).length;
-    item.addEventListener('click', () => { closeMenu(); clearColor(g); });
-    box.appendChild(item);
+    box.setAttribute('aria-label', 'Color menu');
+    const addItem = (label, enabled, run) => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.innerHTML = `<span class="meow-swatch"></span>${label}`;
+      item.firstChild.style.background = colorOf(g);
+      item.disabled = !enabled;
+      item.addEventListener('click', () => { closeMenu(); run(); });
+      box.appendChild(item);
+    };
+    const row = othersInLine(idx, true), column = othersInLine(idx, false);
+    addItem('Mark row except for this color', row.length, () => markAll(row));
+    addItem('Mark column except for this color', column.length, () => markAll(column));
+    addItem('Clear this color', clearable(g).length, () => clearColor(g));
+    root.querySelectorAll('.meow-cell')[idx].classList.add('picked'); // shows which row and column
     // The finger that opened the menu may lift over it: only a fresh press (or the keyboard) counts.
     let fresh = false;
     box.addEventListener('pointerdown', () => { fresh = true; });
@@ -789,9 +811,9 @@ const Meowdoku = (() => {
         { label: '🧽 Clear', run: clearBoard },
       ]),
     help: [
-      'Place one cat in every row, every column and every colour. Cats can\'t touch, not even corner to corner.',
+      'Place one cat in every row, every column and every color. Cats can\'t touch, not even corner to corner.',
       'Tap a square to mark it off-limits (✕). Double-tap to place a cat.',
-      'Right-click a square, or press and hold it, to clear everything you put on its colour.',
+      'Right-click a square, or press and hold it, for its color menu. Know which color holds a row\'s or column\'s cat? Mark the rest of that line off-limits. You can also clear everything you put on a color.',
       'Tick Blanks to put a green border on every empty square.',
       'Three cats in the wrong spot and you drop a level. Each level is a bigger grid, and there is no last level.',
     ],
