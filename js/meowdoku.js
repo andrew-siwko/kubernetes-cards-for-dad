@@ -653,6 +653,13 @@ const Meowdoku = (() => {
     grid.classList.toggle('show-blanks', options.highlightBlanks && !state.finishedAt);
   }
 
+  function toggleBlanks() {
+    options.highlightBlanks = !options.highlightBlanks;
+    saveOptions();
+    const grid = root.querySelector('.meow-grid');
+    if (grid) showBlanks(grid);
+  }
+
   function renderGrid() {
     const { n, region } = state;
     const grid = document.createElement('div');
@@ -775,22 +782,14 @@ const Meowdoku = (() => {
       : [
         { label: '✔ Check', run: check },
         { label: '✕ Fill', run: fill },
+        { label: 'Blanks', run: toggleBlanks, checked: options.highlightBlanks },
         { label: '🧽 Clear', run: clearBoard },
       ]),
-    options: {
-      schema: [{ key: 'highlightBlanks', label: 'Highlight blanks', desc: 'Puts a green border on every empty square.' }],
-      get: () => options,
-      set: (key, value) => {
-        options = { ...options, [key]: value };
-        saveOptions();
-        const grid = root.querySelector('.meow-grid');
-        if (grid) showBlanks(grid);
-      },
-    },
     help: [
       'Place one cat in every row, every column and every colour. Cats can\'t touch, not even corner to corner.',
       'Tap a square to mark it off-limits (✕). Double-tap to place a cat.',
       'Right-click a square, or press and hold it, to clear everything you put on its colour.',
+      'Tick Blanks to put a green border on every empty square.',
       'Three cats in the wrong spot and you drop a level. Each level is a bigger grid, and there is no last level.',
     ],
   };

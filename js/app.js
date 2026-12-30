@@ -47,14 +47,24 @@ const App = (() => {
     }));
     // Rebuilt only when they differ, so the ticking clock can't swallow a tap.
     const actions = current.actions();
-    const key = name + JSON.stringify(actions);
+    // A checkbox shows its own tick, so that alone is no reason to rebuild.
+    const key = name + JSON.stringify(actions, (k, v) => (k === 'checked' ? 0 : v));
     if (key === extrasKey) return;
     extrasKey = key;
     $('extras').replaceChildren(...actions.map((a) => {
-      const b = UI.button(a.label, () => {
+      const run = () => {
         const now = current.actions().find((x) => x.label === a.label);
         if (now) now.run();
-      }, a.primary);
+      };
+      if ('checked' in a) {
+        const l = h('label', 'btn check'), input = h('input');
+        input.type = 'checkbox';
+        input.checked = a.checked;
+        input.addEventListener('change', run);
+        l.append(input, a.label);
+        return l;
+      }
+      const b = UI.button(a.label, run, a.primary);
       b.disabled = !!a.disabled;
       return b;
     }));
