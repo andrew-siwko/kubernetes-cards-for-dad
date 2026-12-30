@@ -19,8 +19,8 @@ const Meowdoku = (() => {
   const nodeBudget = (n) => (n <= 8 ? 20000 : n <= 12 ? 40000 : 200000);
   const growth = (n) => (n <= 5 ? { alpha: 1, minSize: 1 }
     : n <= 8 ? { alpha: 1, minSize: 2 }
-      : n <= 12 ? { alpha: 1.3, minSize: 2 }
-        : n <= 16 ? { alpha: 1.7, minSize: 3 } : { alpha: 2, minSize: 3 });
+      : n <= 12 ? { alpha: 1.3, minSize: 2, cap: 3 * n }
+        : n <= 16 ? { alpha: 2, minSize: 3, cap: 3 * n } : { alpha: 3, minSize: 3, cap: 4 * n });
   const STORE_KEY = 'meowdoku-options';
   const GAME_KEY = 'meowdoku-game';
   const EMPTY = 0, MARK = 1, CAT = 2;
@@ -138,7 +138,9 @@ const Meowdoku = (() => {
   // Grow one region from each cat until the grid is covered; every region stays connected.
   // Regions first reach `minSize`, then bigger regions grow faster (weight size^alpha):
   // a mix of big and small regions is what makes a puzzle have only one answer.
-  function growRegions(n, cats, { alpha, minSize }) {
+  // The average region is n squares; at `cap` a region stops while others can still grow,
+  // so that no single colour takes over the board.
+  function growRegions(n, cats, { alpha, minSize, cap = Infinity }) {
     const region = new Array(n * n).fill(-1);
     const size = new Array(n).fill(1);
     const frontier = cats.map((c, r) => [r * n + c]);
@@ -147,7 +149,8 @@ const Meowdoku = (() => {
     while (left > 0) {
       const growing = range(n).filter((g) => frontier[g].length);
       const small = growing.filter((g) => size[g] < minSize);
-      const pool = small.length ? small : growing;
+      const below = growing.filter((g) => size[g] < cap);
+      const pool = small.length ? small : below.length ? below : growing;
       const weights = pool.map((g) => (small.length ? 1 : Math.pow(size[g], alpha)));
       let x = Math.random() * weights.reduce((t, w) => t + w, 0);
       let k = 0;
