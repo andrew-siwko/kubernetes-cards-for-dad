@@ -522,6 +522,9 @@ button:disabled { opacity: 0.45; cursor: default; }
 .meow-cell:hover { filter: brightness(0.94); }
 .meow-cell.wall-right { border-right: 3px solid #2b1d10; }
 .meow-cell.wall-bottom { border-bottom: 3px solid #2b1d10; }
+/* Only the walls between colours show. The squares have a fixed size, so nothing moves. */
+.joey .meow-cell:not(.wall-right) { border-right-width: 0; }
+.joey .meow-cell:not(.wall-bottom) { border-bottom-width: 0; }
 .meow-cell.given { cursor: default; }
 .meow-cell.given .meow-cat { filter: drop-shadow(0 0 2px #fff); }
 /* Bright green stands apart from the dark region walls; the thin dark line sets it off from pale squares. */

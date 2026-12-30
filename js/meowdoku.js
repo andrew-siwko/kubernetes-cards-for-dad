@@ -12,8 +12,18 @@ const Meowdoku = (() => {
     '#bcd9e8', '#dcb98a', '#cfe8f7', '#e5b3f0',
   ];
   // Past the hand-picked colours, step round the colour wheel by the golden angle, in three strengths.
-  const colorOf = (g) => COLORS[g] ||
+  const fullColor = (g) => COLORS[g] ||
     `hsl(${Math.round(g * 137.5) % 360} ${[75, 45, 90][g % 3]}% ${[80, 70, 88][g % 3]}%)`;
+  // Joey mode keeps less than half of each colour's saturation, at about the same brightness.
+  const JOEY_SATURATION = 0.4;
+  function colorOf(g) {
+    const color = fullColor(g);
+    if (!options.joey) return color;
+    if (color[0] !== '#') return color.replace(/ (\d+)%/, (m, s) => ` ${s * JOEY_SATURATION}%`);
+    const rgb = [1, 3, 5].map((k) => parseInt(color.slice(k, k + 2), 16));
+    const grey = 0.3 * rgb[0] + 0.59 * rgb[1] + 0.11 * rgb[2];
+    return `rgb(${rgb.map((v) => Math.round(grey + (v - grey) * JOEY_SATURATION)).join(', ')})`;
+  }
   // Generator tuning by grid size (see generate()).
   const genTimeMs = (n) => (n <= 8 ? 400 : n <= 12 ? 1200 : 2500);
   const nodeBudget = (n) => (n <= 8 ? 20000 : n <= 12 ? 40000 : 200000);
@@ -35,9 +45,10 @@ const Meowdoku = (() => {
       return {
         level: Number.isInteger(level) && level >= MIN_LEVEL ? level : MIN_LEVEL,
         highlightBlanks: saved.highlightBlanks === true,
+        joey: saved.joey === true,
       };
     } catch (e) {
-      return { level: MIN_LEVEL, highlightBlanks: false };
+      return { level: MIN_LEVEL, highlightBlanks: false, joey: false };
     }
   }
 
@@ -688,7 +699,7 @@ const Meowdoku = (() => {
   function renderGrid() {
     const { n, region } = state;
     const grid = document.createElement('div');
-    grid.className = 'meow-grid' + (state.result === 'lost' ? ' lost' : '');
+    grid.className = 'meow-grid' + (state.result === 'lost' ? ' lost' : '') + (options.joey ? ' joey' : '');
     grid.style.gridTemplateColumns = `repeat(${n}, var(--meow-cell))`;
     const bad = conflicts();
     for (let idx = 0; idx < n * n; idx++) {
@@ -810,6 +821,15 @@ const Meowdoku = (() => {
         { label: 'Blanks', run: toggleBlanks, checked: options.highlightBlanks },
         { label: '🧽 Clear', run: clearBoard },
       ]),
+    options: {
+      schema: [{ key: 'joey', label: 'Joey', desc: 'Hides the gridlines and softens the colors.' }],
+      get: () => options,
+      set: (key, value) => {
+        options[key] = value;
+        saveOptions();
+        if (root.querySelector('.meow-grid')) render();
+      },
+    },
     help: [
       'Place one cat in every row, every column and every color. Cats can\'t touch, not even corner to corner.',
       'Tap a square to mark it off-limits (✕). Double-tap to place a cat.',
