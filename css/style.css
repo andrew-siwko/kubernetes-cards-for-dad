@@ -450,6 +450,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 .modal li { margin: 5px 0; }
 .modal .btn:not(.btn-gold) { background: #ddd3ba; color: #222; }
 .modal :focus-visible { outline-color: var(--felt-dark); }
+.share-link { width: 100%; padding: 10px; font-size: 1rem; }
 .modal-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 16px; }
 
 .fields { display: flex; flex-direction: column; gap: 12px; }

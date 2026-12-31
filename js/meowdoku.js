@@ -94,7 +94,7 @@ const Meowdoku = (() => {
   const GAME_KEY = 'meowdoku-game';
   const EMPTY = 0, MARK = 1, CAT = 2;
 
-  let root, ui, state, timerId, pausedAt = 0, observer = null, active = false;
+  let root, ui, state, timerId, makingId, pausedAt = 0, observer = null, active = false;
   let options = loadOptions();
 
   function loadOptions() {
@@ -128,6 +128,7 @@ const Meowdoku = (() => {
       localStorage.setItem(GAME_KEY, JSON.stringify({
         n, region, cats, cells, locked, history, hints, lives,
         wrong: [...state.wrong],
+        shared: state.shared,
         elapsed: Date.now() - state.startedAt,
       }));
     } catch (e) { /* storage full or blocked: keep playing unsaved */ }
@@ -146,6 +147,7 @@ const Meowdoku = (() => {
         wrong: new Set(g.wrong || []),
         hints: g.hints || 0,
         lives: g.lives,
+        shared: g.shared === true,
         result: null,
         startedAt: Date.now() - (g.elapsed || 0),
         finishedAt: null,
@@ -153,6 +155,110 @@ const Meowdoku = (() => {
     } catch (e) {
       return null;
     }
+  }
+
+  // ---------- sharing ----------
+
+  // A link holds the whole game after "#cats=", where it never reaches the server: the size, then
+  // 6 bits per character. First each row's cat, then for every square whether there's a color
+  // boundary on its right and below it, and what's on it (LOCKED: a cat that can't be moved).
+  const CODE = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  const LOCKED = 3;
+  const colBits = (n) => Math.ceil(Math.log2(n));
+  const bits = (value, width) => value.toString(2).padStart(width, '0');
+
+  function encodeGame() {
+    const { n, region, cats, cells, locked } = state;
+    let all = cats.map((c) => bits(c, colBits(n))).join('');
+    for (let i = 0; i < n * n; i++) {
+      all += i % n < n - 1 && region[i + 1] !== region[i] ? 1 : 0;
+      all += i < n * n - n && region[i + n] !== region[i] ? 1 : 0;
+      all += bits(locked[i] ? LOCKED : cells[i], 2);
+    }
+    return `${n}.` + all.match(/.{1,6}/g).map((s) => CODE[parseInt(s.padEnd(6, '0'), 2)]).join('');
+  }
+
+  // The game in a link, or null if the link is damaged.
+  function decodeGame(text) {
+    const m = /^(\d{1,3})\.([\w-]+)$/.exec(text);
+    const n = m ? Number(m[1]) : 0, w = colBits(n);
+    if (n < MIN_LEVEL || m[2].length !== Math.ceil((n * w + 4 * n * n) / 6)) return null;
+    const all = [...m[2]].map((ch) => bits(CODE.indexOf(ch), 6)).join('');
+    const cats = range(n).map((r) => parseInt(all.substr(r * w, w), 2));
+    if (new Set(cats).size !== n || cats.some((c, r) => c >= n || (r && Math.abs(c - cats[r - 1]) <= 1))) return null;
+    const square = (i) => all.substr(n * w + 4 * i, 4);
+    const wallBetween = (i, j) => square(Math.min(i, j))[Math.abs(i - j) === 1 ? 0 : 1] === '1';
+    // Each color spreads out from its cat as far as the boundaries. They must cover the board without meeting.
+    const region = new Array(n * n).fill(-1);
+    for (let r = 0; r < n; r++) {
+      const stack = [r * n + cats[r]];
+      if (region[stack[0]] !== -1) return null;
+      region[stack[0]] = r;
+      while (stack.length) {
+        const i = stack.pop();
+        for (const j of neighbors4(i, n)) {
+          if (region[j] === -1 && !wallBetween(i, j)) { region[j] = r; stack.push(j); }
+        }
+      }
+    }
+    if (region.includes(-1)) return null;
+    const what = range(n * n).map((i) => parseInt(square(i).slice(2), 2));
+    const placed = range(n * n).filter((i) => what[i] >= CAT);
+    if (placed.length === n || placed.some((i) => cats[Math.floor(i / n)] !== i % n)) return null;
+    return {
+      n, region, cats,
+      cells: what.map((v) => Math.min(v, CAT)),
+      locked: what.map((v) => v === LOCKED),
+      history: [],
+      wrong: new Set(),
+      hints: 0,
+      lives: LIVES,
+      shared: true, // someone else may have done half the work, so it doesn't change your level or record
+      result: null,
+      startedAt: Date.now(),
+      finishedAt: null,
+    };
+  }
+
+  // Tablets and phones get their usual share sheet; elsewhere the link is copied.
+  async function share() {
+    const url = `${location.origin}${location.pathname}#cats=${encodeGame()}`;
+    const inHand = window.matchMedia('(pointer: coarse)').matches;
+    try {
+      if (navigator.share && inHand) {
+        await navigator.share({ title: `Cats, Level ${state.n}`, url });
+      } else {
+        await navigator.clipboard.writeText(url);
+        setStatus('Link copied! 🔗');
+      }
+    } catch (e) {
+      if (e.name === 'AbortError') return; // closed the share sheet
+      const input = h('input', 'share-link');
+      input.readOnly = true;
+      input.value = url;
+      input.setAttribute('aria-label', 'Link to this game');
+      ui.modal({ title: 'Copy this link to share the game', body: input, actions: [{ label: 'Done', primary: true }] });
+      input.focus();
+      input.select();
+    }
+  }
+
+  // For the app to open a link: null if it's damaged, otherwise whether you have a game under way
+  // and a function that puts the shared one in its place. Call that while Cats is stopped.
+  function readLink(text) {
+    const game = decodeGame(text);
+    if (!game) return null;
+    const mine = state || loadGame();
+    return {
+      busy: !!mine && !mine.finishedAt && mine.history.length > 0,
+      open() {
+        clearTimeout(makingId); // a new puzzle still being made mustn't replace it
+        state = game;
+        state.startedAt = Date.now();
+        pausedAt = 0;
+        saveGame();
+      },
+    };
   }
 
   function setStatus(msg) {
@@ -414,6 +520,7 @@ const Meowdoku = (() => {
       wrong: new Set(),
       hints: 0,
       lives: LIVES,
+      shared: false,
       result: null, // 'won' | 'lost'
       startedAt: Date.now(),
       finishedAt: null,
@@ -457,7 +564,7 @@ const Meowdoku = (() => {
     if (cats.length === state.n && conflicts().size === 0) {
       finish('won');
       const hintText = state.hints ? ` with ${state.hints} hint${state.hints === 1 ? '' : 's'}` : '';
-      setStatus(`Purr-fect! 😻 Level ${state.n} solved in ${formatTime((state.finishedAt - state.startedAt) / 1000)}${hintText}. On to Level ${options.level}!`);
+      setStatus(`Purr-fect! 😻 Level ${state.n} solved in ${formatTime((state.finishedAt - state.startedAt) / 1000)}${hintText}. ${state.shared ? 'Back to your' : 'On to'} Level ${options.level}!`);
     } else {
       setStatus('');
     }
@@ -465,10 +572,12 @@ const Meowdoku = (() => {
   }
 
   // Ends the puzzle and moves the level: up one for a win, down one for a loss.
+  // Shared games leave your level and record alone.
   function finish(result) {
     state.result = result;
     state.finishedAt = Date.now();
     stopTimer();
+    if (state.shared) return;
     const step = result === 'won' ? 1 : -1;
     ui.record(result === 'won', (state.finishedAt - state.startedAt) / 1000);
     options.level = Math.max(MIN_LEVEL, state.n + step);
@@ -488,7 +597,7 @@ const Meowdoku = (() => {
     // Out of lives: show the answer.
     state.cats.forEach((c, r) => { state.cells[r * state.n + c] = CAT; });
     finish('lost');
-    const back = options.level < state.n ? ` Back to Level ${options.level}.` : ` Try Level ${options.level} again.`;
+    const back = state.shared ? ` Back to your Level ${options.level}.` : options.level < state.n ? ` Back to Level ${options.level}.` : ` Try Level ${options.level} again.`;
     setStatus(`Out of lives! 😿 Here's where the cats were.${back}`);
     render();
   }
@@ -857,7 +966,8 @@ const Meowdoku = (() => {
     setStatus(`Level ${options.level}: herding ${options.level} cats… 🐈`);
     root.innerHTML = '<div class="meow-loading">🐾 Making a new puzzle…</div>';
     // Let the browser paint the message before the (possibly slow) generation runs.
-    setTimeout(() => {
+    clearTimeout(makingId);
+    makingId = setTimeout(() => {
       state = newState();
       if (!active) { pausedAt = Date.now(); saveGame(); return; } // user switched to another game meanwhile
       setStatus('');
@@ -899,7 +1009,8 @@ const Meowdoku = (() => {
   const playing = () => !!state && !state.finishedAt;
 
   return {
-    start, stop, newGame, undo, hint,
+    start, stop, newGame, undo, hint, readLink,
+    isShared: () => !!state && state.shared,
     canUndo: () => playing() && state.history.length > 0,
     canHint: () => playing() && !options.joey, // Joey mode is played without help
     inProgress: () => playing() && state.history.length > 0,
@@ -917,6 +1028,7 @@ const Meowdoku = (() => {
         { label: 'Blanks', run: () => toggleHelper('highlightBlanks'), checked: helperOn('highlightBlanks'), disabled: options.joey },
         { label: 'Obvious', run: () => toggleHelper('highlightObvious'), checked: helperOn('highlightObvious'), disabled: options.joey },
         { label: '🧽 Clear', run: clearBoard },
+        { label: '🔗 Share', run: share },
       ]),
     options: {
       schema: [{ key: 'joey', label: 'Joey', desc: 'Hides all the lines on the board, softens the colors, and turns off Hint, Check, Fill, Blanks, Obvious and the Mark options.' }],
@@ -933,6 +1045,7 @@ const Meowdoku = (() => {
       'Right-click a square, or press and hold it, for its color menu. Know which color holds a row\'s or column\'s cat? Mark the rest of that line off-limits. Know which row or column holds a color\'s cat? Mark the rest of that color. You can also clear everything you put on a color.',
       'Tick Blanks to put a green border on every empty square.',
       'Tick Obvious to turn a square bright yellow when it must be a cat: it\'s the last one open in its row, column or color.',
+      'Share makes a link that opens this game, with the ✕s and cats placed so far, for someone else. Games opened from a link don\'t change your level or record.',
       'Three cats in the wrong spot and you drop a level. Each level is a bigger grid, and there is no last level.',
     ],
   };

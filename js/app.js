@@ -73,10 +73,11 @@ const App = (() => {
 
   function newGame() {
     if (!current.inProgress()) { current.newGame(); return; }
+    const counts = !(current.isShared && current.isShared());
     const actions = [{ label: 'Keep playing' }];
     if (current.restart) actions.push({ label: 'Restart this deal', run: current.restart });
-    actions.push({ label: 'New Game', primary: true, run: () => { UI.record(false); current.newGame(); } });
-    UI.modal({ title: 'Start a new game?', body: 'The game you\'re playing will count as a loss.' +
+    actions.push({ label: 'New Game', primary: true, run: () => { if (counts) UI.record(false); current.newGame(); } });
+    UI.modal({ title: 'Start a new game?', body: (counts ? 'The game you\'re playing will count as a loss.' : 'The shared game you\'re playing will be closed.') +
       (current.restart ? ' Restarting the same deal won\'t.' : ''), actions });
   }
 
@@ -165,9 +166,36 @@ const App = (() => {
   window.addEventListener('pagehide', () => { if (!paused) { paused = true; current.stop(); } });
   window.addEventListener('pageshow', () => { if (paused && !document.hidden) { paused = false; current.start(container, UI); } });
 
+  // Opens the Cats game in a shared link (see share() in meowdoku.js). False if there's no link.
+  function openLink() {
+    const m = /^#cats=(.*)$/.exec(location.hash);
+    if (!m) return false;
+    history.replaceState(null, '', location.pathname + location.search); // so a reload keeps your own moves
+    const link = Meowdoku.readLink(m[1]);
+    const open = () => {
+      if (current === Meowdoku) current.stop();
+      link.open();
+      if (current === Meowdoku) current.start(container, UI);
+      else selectGame('meowdoku');
+      UI.status('Here\'s the game that was shared with you. 🐾');
+    };
+    if (link && !link.busy) { UI.closeModal(); open(); return true; }
+    selectGame('meowdoku');
+    if (link) {
+      UI.modal({ title: 'Open the shared game?', body: 'It will replace the Cats game you\'re playing now.',
+        actions: [{ label: 'Keep mine' }, { label: 'Open shared game', primary: true, run: open }] });
+    } else {
+      UI.modal({ title: 'That link doesn\'t work', body: 'Part of it may be missing. Ask for it to be sent again.' });
+    }
+    return true;
+  }
+  window.addEventListener('hashchange', openLink);
+
   UI.onRefresh(refresh);
-  const last = Store.get(LAST_GAME, 'klondike');
-  selectGame(engines[last] ? last : 'klondike');
+  if (!openLink()) {
+    const last = Store.get(LAST_GAME, 'klondike');
+    selectGame(engines[last] ? last : 'klondike');
+  }
 
   return { select: selectGame };
 })();
