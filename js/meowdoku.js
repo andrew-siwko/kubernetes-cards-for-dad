@@ -104,10 +104,11 @@ const Meowdoku = (() => {
       return {
         level: Number.isInteger(level) && level >= MIN_LEVEL ? level : MIN_LEVEL,
         highlightBlanks: saved.highlightBlanks === true,
+        highlightObvious: saved.highlightObvious === true,
         joey: saved.joey === true,
       };
     } catch (e) {
-      return { level: MIN_LEVEL, highlightBlanks: false, joey: false };
+      return { level: MIN_LEVEL, highlightBlanks: false, highlightObvious: false, joey: false };
     }
   }
 
@@ -754,19 +755,40 @@ const Meowdoku = (() => {
 
   // ---------- rendering ----------
 
-  // Green borders on the squares still empty, while there's a puzzle to solve.
-  // Joey mode turns them off, but your choice is kept for when you leave it.
-  const blanksOn = () => options.highlightBlanks && !options.joey;
-
-  function showBlanks(grid) {
-    grid.classList.toggle('show-blanks', blanksOn() && !state.finishedAt);
+  // The empty squares that must be cats: the last one open in a row, column or colour that has
+  // no cat yet. A square is open if it has no ✕ and no placed cat rules it out, filled in or not.
+  // If a misplaced ✕ makes the wrong square look like the last one, it isn't included.
+  function obviousCats() {
+    const { n, region, cells, cats } = state;
+    const placed = catList();
+    const lines = (i) => [Math.floor(i / n), n + (i % n), 2 * n + region[i]]; // its row, column and colour
+    const done = new Set(placed.flatMap(lines));
+    const near = new Set();
+    for (const i of placed) for (const dr of [-1, 1]) for (const dc of [-1, 1]) {
+      const r = Math.floor(i / n) + dr, c = i % n + dc;
+      if (r >= 0 && r < n && c >= 0 && c < n) near.add(r * n + c);
+    }
+    const open = range(n * n).filter((i) => cells[i] === EMPTY && !near.has(i) && !lines(i).some((u) => done.has(u)));
+    const count = new Array(3 * n).fill(0);
+    for (const i of open) for (const u of lines(i)) count[u]++;
+    return new Set(open.filter((i) => cats[Math.floor(i / n)] === i % n && lines(i).some((u) => count[u] === 1)));
   }
 
-  function toggleBlanks() {
-    options.highlightBlanks = !options.highlightBlanks;
+  // Blanks puts green borders on the squares still empty, and Obvious turns the ones that must be
+  // cats yellow, while there's a puzzle to solve.
+  // Joey mode turns them off, but your choices are kept for when you leave it.
+  const helperOn = (key) => options[key] && !options.joey;
+
+  function showHelpers(grid) {
+    grid.classList.toggle('show-blanks', helperOn('highlightBlanks') && !state.finishedAt);
+    grid.classList.toggle('show-obvious', helperOn('highlightObvious') && !state.finishedAt);
+  }
+
+  function toggleHelper(key) {
+    options[key] = !options[key];
     saveOptions();
     const grid = root.querySelector('.meow-grid');
-    if (grid) showBlanks(grid);
+    if (grid) showHelpers(grid);
   }
 
   function renderGrid() {
@@ -774,7 +796,7 @@ const Meowdoku = (() => {
     const grid = document.createElement('div');
     grid.className = 'meow-grid' + (state.result === 'lost' ? ' lost' : '') + (options.joey ? ' joey' : '');
     grid.style.gridTemplateColumns = `repeat(${n}, var(--meow-cell))`;
-    const bad = conflicts();
+    const bad = conflicts(), obvious = obviousCats();
     for (let idx = 0; idx < n * n; idx++) {
       const r = Math.floor(idx / n), c = idx % n;
       const cell = document.createElement('div');
@@ -787,12 +809,13 @@ const Meowdoku = (() => {
       cell.style.background = colorOf(region[idx]);
       const v = state.cells[idx];
       if (v === EMPTY) cell.classList.add('blank');
+      if (obvious.has(idx)) cell.classList.add('obvious');
       if (v === CAT) cell.innerHTML = '<span class="meow-cat">🐱</span>';
       else if (v === MARK) cell.innerHTML = '<span class="meow-mark">✕</span>';
       cell.addEventListener('click', () => onCellClick(idx));
       grid.appendChild(cell);
     }
-    showBlanks(grid);
+    showHelpers(grid);
     watchPress(grid);
     return grid;
   }
@@ -891,11 +914,12 @@ const Meowdoku = (() => {
       : [
         { label: '✔ Check', run: check, disabled: options.joey },
         { label: '✕ Fill', run: fill, disabled: options.joey },
-        { label: 'Blanks', run: toggleBlanks, checked: blanksOn(), disabled: options.joey },
+        { label: 'Blanks', run: () => toggleHelper('highlightBlanks'), checked: helperOn('highlightBlanks'), disabled: options.joey },
+        { label: 'Obvious', run: () => toggleHelper('highlightObvious'), checked: helperOn('highlightObvious'), disabled: options.joey },
         { label: '🧽 Clear', run: clearBoard },
       ]),
     options: {
-      schema: [{ key: 'joey', label: 'Joey', desc: 'Hides all the lines on the board, softens the colors, and turns off Hint, Check, Fill, Blanks and the Mark options.' }],
+      schema: [{ key: 'joey', label: 'Joey', desc: 'Hides all the lines on the board, softens the colors, and turns off Hint, Check, Fill, Blanks, Obvious and the Mark options.' }],
       get: () => options,
       set: (key, value) => {
         options[key] = value;
@@ -908,6 +932,7 @@ const Meowdoku = (() => {
       'Tap a square to mark it off-limits (✕). Double-tap to place a cat.',
       'Right-click a square, or press and hold it, for its color menu. Know which color holds a row\'s or column\'s cat? Mark the rest of that line off-limits. Know which row or column holds a color\'s cat? Mark the rest of that color. You can also clear everything you put on a color.',
       'Tick Blanks to put a green border on every empty square.',
+      'Tick Obvious to turn a square bright yellow when it must be a cat: it\'s the last one open in its row, column or color.',
       'Three cats in the wrong spot and you drop a level. Each level is a bigger grid, and there is no last level.',
     ],
   };
