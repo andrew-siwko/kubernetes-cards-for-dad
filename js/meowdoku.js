@@ -893,13 +893,6 @@ const Meowdoku = (() => {
     grid.classList.toggle('show-obvious', helperOn('highlightObvious') && !state.finishedAt);
   }
 
-  function toggleHelper(key) {
-    options[key] = !options[key];
-    saveOptions();
-    const grid = root.querySelector('.meow-grid');
-    if (grid) showHelpers(grid);
-  }
-
   function renderGrid() {
     const { n, region } = state;
     const grid = document.createElement('div');
@@ -1025,13 +1018,15 @@ const Meowdoku = (() => {
       : [
         { label: '✔ Check', run: check, disabled: options.joey },
         { label: '✕ Fill', run: fill, disabled: options.joey },
-        { label: 'Blanks', run: () => toggleHelper('highlightBlanks'), checked: helperOn('highlightBlanks'), disabled: options.joey },
-        { label: 'Obvious', run: () => toggleHelper('highlightObvious'), checked: helperOn('highlightObvious'), disabled: options.joey },
         { label: '🧽 Clear', run: clearBoard },
         { label: '🔗 Share', run: share },
       ]),
     options: {
-      schema: [{ key: 'joey', label: 'Joey', desc: 'Hides all the lines on the board, softens the colors, and turns off Hint, Check, Fill, Blanks, Obvious and the Mark options.' }],
+      schema: [
+        { key: 'highlightBlanks', label: 'Blanks', desc: 'Puts a green border on every empty square.' },
+        { key: 'highlightObvious', label: 'Obvious', desc: 'Turns a square bright yellow when it must be a cat.' },
+        { key: 'joey', label: 'Joey', desc: 'Hides all the lines on the board, softens the colors, and turns off Hint, Check, Fill, Blanks, Obvious and the Mark options.' },
+      ],
       get: () => options,
       set: (key, value) => {
         options[key] = value;
@@ -1043,8 +1038,8 @@ const Meowdoku = (() => {
       'Place one cat in every row, every column and every color. Cats can\'t touch, not even corner to corner.',
       'Tap a square to mark it off-limits (✕). Double-tap to place a cat.',
       'Right-click a square, or press and hold it, for its color menu. Know which color holds a row\'s or column\'s cat? Mark the rest of that line off-limits. Know which row or column holds a color\'s cat? Mark the rest of that color. You can also clear everything you put on a color.',
-      'Tick Blanks to put a green border on every empty square.',
-      'Tick Obvious to turn a square bright yellow when it must be a cat: it\'s the last one open in its row, column or color.',
+      'In Options, tick Blanks to put a green border on every empty square.',
+      'In Options, tick Obvious to turn a square bright yellow when it must be a cat: it\'s the last one open in its row, column or color.',
       'Share makes a link that opens this game, with the ✕s and cats placed so far, for someone else. Games opened from a link don\'t change your level or record.',
       'Three cats in the wrong spot and you drop a level. Each level is a bigger grid, and there is no last level.',
     ],
