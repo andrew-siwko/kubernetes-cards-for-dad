@@ -105,10 +105,11 @@ const Meowdoku = (() => {
         level: Number.isInteger(level) && level >= MIN_LEVEL ? level : MIN_LEVEL,
         highlightBlanks: saved.highlightBlanks === true,
         highlightObvious: saved.highlightObvious === true,
+        autoFill: saved.autoFill === true,
         joey: saved.joey === true,
       };
     } catch (e) {
-      return { level: MIN_LEVEL, highlightBlanks: false, highlightObvious: false, joey: false };
+      return { level: MIN_LEVEL, highlightBlanks: false, highlightObvious: false, autoFill: false, joey: false };
     }
   }
 
@@ -256,6 +257,7 @@ const Meowdoku = (() => {
         state = game;
         state.startedAt = Date.now();
         pausedAt = 0;
+        autoFill();
         saveGame();
       },
     };
@@ -638,6 +640,7 @@ const Meowdoku = (() => {
       return;
     } else {
       setCell(idx, CAT);
+      autoFill(true);
     }
     afterChange();
   }
@@ -648,6 +651,7 @@ const Meowdoku = (() => {
     if (!last) { setStatus('Nothing to undo.'); return; }
     if (last.batch) {
       last.batch.forEach((i, k) => { state.cells[i] = last.prev ? last.prev[k] : EMPTY; });
+      if (last.auto) { undo(); return; } // and the cat that caused it
       setStatus('');
       render();
       return;
@@ -659,19 +663,33 @@ const Meowdoku = (() => {
     render();
   }
 
-  // Put a ✕ on every empty square a placed cat rules out: its row, column, colour and the 8 around it.
-  function fill() {
-    if (state.finishedAt) return;
-    const { n, region } = state;
+  // The empty squares that placed cats rule out: their rows, columns, colours and the 8 around each.
+  function ruledOut() {
+    const { n, region, cells } = state;
     const cats = catList();
-    if (!cats.length) { setStatus('Place a cat first, then Fill marks the squares it rules out.'); return; }
-    markAll(range(n * n).filter((i) => {
+    return range(n * n).filter((i) => {
       const r = Math.floor(i / n), c = i % n;
-      return cats.some((j) => {
+      return cells[i] === EMPTY && cats.some((j) => {
         const rj = Math.floor(j / n), cj = j % n;
         return r === rj || c === cj || region[i] === region[j] || (Math.abs(r - rj) <= 1 && Math.abs(c - cj) <= 1);
       });
-    }));
+    });
+  }
+
+  // Put a ✕ on all of them.
+  function fill() {
+    if (state.finishedAt) return;
+    if (!catList().length) { setStatus('Place a cat first, then Fill marks the squares it rules out.'); return; }
+    markAll(ruledOut());
+  }
+
+  // The same without being asked, if Auto-fill is on. After a move (`withMove`) one Undo takes back
+  // both; on a board you haven't touched yet it isn't a move at all.
+  function autoFill(withMove) {
+    if (!helperOn('autoFill') || catList().length === state.n) return;
+    const batch = ruledOut();
+    for (const i of batch) state.cells[i] = MARK;
+    if (withMove && batch.length) state.history.push({ batch, auto: true });
   }
 
   // Puts a ✕ on whichever of these squares are empty, as a single move.
@@ -703,6 +721,7 @@ const Meowdoku = (() => {
     setCell(idx, CAT, { hint: true });
     state.locked[idx] = true;
     state.hints++;
+    autoFill(true);
     afterChange();
   }
 
@@ -726,6 +745,7 @@ const Meowdoku = (() => {
     state.cells.forEach((v, i) => {
       if (!state.locked[i] && v !== EMPTY) setCell(i, EMPTY);
     });
+    autoFill(true); // the cats you were given still rule squares out
     setStatus('');
     render();
   }
@@ -962,6 +982,7 @@ const Meowdoku = (() => {
     clearTimeout(makingId);
     makingId = setTimeout(() => {
       state = newState();
+      autoFill();
       if (!active) { pausedAt = Date.now(); saveGame(); return; } // user switched to another game meanwhile
       setStatus('');
       render();
@@ -1025,13 +1046,17 @@ const Meowdoku = (() => {
       schema: [
         { key: 'highlightBlanks', label: 'Blanks', desc: 'Puts a green border on every empty square.' },
         { key: 'highlightObvious', label: 'Obvious', desc: 'Turns a square bright yellow when it must be a cat.' },
-        { key: 'joey', label: 'Joey', desc: 'Hides all the lines on the board, softens the colors, and turns off Hint, Check, Fill, Blanks, Obvious and the Mark options.' },
+        { key: 'autoFill', label: 'Auto-fill', desc: 'Puts a ✕ on the squares a cat rules out as soon as it\'s placed.' },
+        { key: 'joey', label: 'Joey', desc: 'Hides all the lines on the board, softens the colors, and turns off Hint, Check, Fill, Blanks, Obvious, Auto-fill and the Mark options.' },
       ],
       get: () => options,
       set: (key, value) => {
         options[key] = value;
         saveOptions();
-        if (root.querySelector('.meow-grid')) render();
+        if (!root.querySelector('.meow-grid')) return;
+        // Switched on, or back on after Joey: catch up with the cats already there.
+        if (playing() && helperOn('autoFill') && (key === 'autoFill' || key === 'joey') && ruledOut().length) fill();
+        else render();
       },
     },
     help: [
@@ -1040,6 +1065,7 @@ const Meowdoku = (() => {
       'Right-click a square, or press and hold it, for its color menu. Know which color holds a row\'s or column\'s cat? Mark the rest of that line off-limits. Know which row or column holds a color\'s cat? Mark the rest of that color. You can also clear everything you put on a color.',
       'In Options, tick Blanks to put a green border on every empty square.',
       'In Options, tick Obvious to turn a square bright yellow when it must be a cat: it\'s the last one open in its row, column or color.',
+      'In Options, tick Auto-fill to put a ✕ on every square a cat rules out as soon as you place it. The Fill button does the same whenever you tap it.',
       'Share makes a link that opens this game, with the ✕s and cats placed so far, for someone else. Games opened from a link don\'t change your level or record.',
       'Three cats in the wrong spot and you drop a level. Each level is a bigger grid, and there is no last level.',
     ],
