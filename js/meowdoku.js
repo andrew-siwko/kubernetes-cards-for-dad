@@ -556,7 +556,7 @@ const Meowdoku = (() => {
   function setCell(idx, value, extra) {
     const prev = state.cells[idx];
     if (prev === value) return;
-    state.history.push({ idx, prev, next: value, at: Date.now(), ...extra });
+    state.history.push({ idx, prev, next: value, ...extra });
     state.cells[idx] = value;
     state.wrong.delete(idx);
   }
@@ -609,19 +609,15 @@ const Meowdoku = (() => {
   let lastTap = { idx: -1, at: 0 };
 
   // Single click: toggle an "off-limits" mark. A second click on the same square soon after places a cat.
-  function onCellClick(idx) {
-    const now = Date.now();
-    if (lastTap.idx === idx && now - lastTap.at < DOUBLE_TAP_MS) {
+  // `at` is when the click happened, not when we got to it, so a slow device doesn't miss the second one.
+  function onCellClick(idx, at) {
+    if (lastTap.idx === idx && at - lastTap.at < DOUBLE_TAP_MS) {
       lastTap = { idx: -1, at: 0 };
       onCellDblClick(idx);
       return;
     }
-    lastTap = { idx, at: now };
-    if (state.finishedAt || state.locked[idx]) return;
-    const v = state.cells[idx];
-    if (v === CAT) return;
-    setCell(idx, v === MARK ? EMPTY : MARK, { click: true });
-    afterChange();
+    lastTap = { idx, at };
+    toggleMark(idx, { click: true });
   }
 
   // Double click: place a cat (or take one away). Undo the mark the first click just toggled.
@@ -629,10 +625,21 @@ const Meowdoku = (() => {
     if (state.finishedAt || state.locked[idx]) return;
     const h = state.history;
     const last = h[h.length - 1];
-    if (last && last.click && last.idx === idx && Date.now() - last.at < 1000) {
+    if (last && last.click && last.idx === idx) {
       state.cells[idx] = last.prev;
       h.pop();
     }
+    toggleCat(idx);
+  }
+
+  function toggleMark(idx, extra) {
+    if (state.finishedAt || state.locked[idx] || state.cells[idx] === CAT) return;
+    setCell(idx, state.cells[idx] === MARK ? EMPTY : MARK, extra);
+    afterChange();
+  }
+
+  function toggleCat(idx) {
+    if (state.finishedAt || state.locked[idx]) return;
     if (state.cells[idx] === CAT) {
       setCell(idx, EMPTY);
     } else if (state.cats[Math.floor(idx / state.n)] !== idx % state.n) {
@@ -781,7 +788,7 @@ const Meowdoku = (() => {
     return range(n * n).filter((i) => region[i] === region[idx] && line(i) !== line(idx) && cells[i] === EMPTY);
   }
 
-  // ---------- colour menu ----------
+  // ---------- square menu ----------
 
   // Opens on a right-click. iPads don't send one for a long press, so we time that ourselves.
   const LONG_PRESS_MS = 500;
@@ -801,16 +808,21 @@ const Meowdoku = (() => {
     // A modal <dialog> covers the page, so a tap outside only closes the menu.
     const box = menu = document.createElement('dialog');
     box.className = 'meow-menu';
-    box.setAttribute('aria-label', 'Color menu');
-    const addItem = (label, enabled, run) => {
+    box.setAttribute('aria-label', 'Square menu');
+    const addItem = (label, enabled, run, icon) => {
       const item = document.createElement('button');
       item.type = 'button';
       item.innerHTML = `<span class="meow-swatch"></span>${label}`;
-      item.firstChild.style.background = colorOf(g);
+      if (icon) item.firstChild.textContent = icon;
+      else item.firstChild.style.background = colorOf(g);
       item.disabled = !enabled;
       item.addEventListener('click', () => { closeMenu(); run(); });
       box.appendChild(item);
     };
+    // The same as a tap and a double-tap.
+    const v = state.cells[idx], locked = state.locked[idx];
+    addItem(v === MARK ? 'Unmark' : 'Mark', !locked && v !== CAT, () => toggleMark(idx), '✕');
+    addItem(v === CAT ? 'Remove cat' : 'Cat', !locked, () => toggleCat(idx), '🐱');
     for (const [label, squares] of [
       ['Mark row except for this color', othersInLine(idx, true)],
       ['Mark column except for this color', othersInLine(idx, false)],
@@ -840,6 +852,10 @@ const Meowdoku = (() => {
 
   function watchPress(grid) {
     const cellAt = (e) => [...grid.children].indexOf(e.target.closest('.meow-cell'));
+    grid.addEventListener('click', (e) => {
+      const idx = cellAt(e);
+      if (idx >= 0) onCellClick(idx, e.timeStamp);
+    });
     grid.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       cancelPress();
@@ -913,48 +929,61 @@ const Meowdoku = (() => {
     grid.classList.toggle('show-obvious', helperOn('highlightObvious') && !state.finishedAt);
   }
 
-  function renderGrid() {
-    const { n, region } = state;
+  function buildGrid() {
+    const { n } = state;
     const grid = document.createElement('div');
-    grid.className = 'meow-grid' + (state.result === 'lost' ? ' lost' : '') + (options.joey ? ' joey' : '');
     grid.style.gridTemplateColumns = `repeat(${n}, var(--meow-cell))`;
-    const bad = conflicts(), obvious = obviousCats();
-    for (let idx = 0; idx < n * n; idx++) {
-      const r = Math.floor(idx / n), c = idx % n;
-      const cell = document.createElement('div');
-      const cls = ['meow-cell'];
-      if (c < n - 1 && region[idx + 1] !== region[idx]) cls.push('wall-right');
-      if (r < n - 1 && region[idx + n] !== region[idx]) cls.push('wall-bottom');
-      if (state.locked[idx]) cls.push('given');
-      if (bad.has(idx) || state.wrong.has(idx)) cls.push('conflict');
-      cell.className = cls.join(' ');
-      cell.style.background = colorOf(region[idx]);
-      const v = state.cells[idx];
-      if (v === EMPTY) cell.classList.add('blank');
-      if (obvious.has(idx)) cell.classList.add('obvious');
-      if (v === CAT) cell.innerHTML = '<span class="meow-cat">🐱</span>';
-      else if (v === MARK) cell.innerHTML = '<span class="meow-mark">✕</span>';
-      cell.addEventListener('click', () => onCellClick(idx));
-      grid.appendChild(cell);
-    }
-    showHelpers(grid);
+    for (let idx = 0; idx < n * n; idx++) grid.appendChild(document.createElement('div'));
     watchPress(grid);
     return grid;
   }
+
+  // Brings the squares up to date, touching only those that changed: a big board has thousands.
+  function paintGrid(grid) {
+    const { n, region } = state;
+    grid.className = 'meow-grid' + (state.result === 'lost' ? ' lost' : '') + (options.joey ? ' joey' : '');
+    const bad = conflicts(), obvious = obviousCats();
+    let cell = grid.firstChild;
+    for (let idx = 0; idx < n * n; idx++, cell = cell.nextSibling) {
+      const r = Math.floor(idx / n), c = idx % n;
+      const v = state.cells[idx];
+      let cls = 'meow-cell';
+      if (c < n - 1 && region[idx + 1] !== region[idx]) cls += ' wall-right';
+      if (r < n - 1 && region[idx + n] !== region[idx]) cls += ' wall-bottom';
+      if (state.locked[idx]) cls += ' given';
+      if (bad.has(idx) || state.wrong.has(idx)) cls += ' conflict';
+      if (v === EMPTY) cls += ' blank';
+      if (obvious.has(idx)) cls += ' obvious';
+      const color = colorOf(region[idx]);
+      if (cell.shownClass !== cls) cell.className = cell.shownClass = cls;
+      if (cell.shownColor !== color) cell.style.background = cell.shownColor = color;
+      if (cell.shownValue !== v) {
+        cell.shownValue = v;
+        cell.innerHTML = v === CAT ? '<span class="meow-cat">🐱</span>' : v === MARK ? '<span class="meow-mark">✕</span>' : '';
+      }
+    }
+    showHelpers(grid);
+  }
+
+  let shownRegion = null; // the puzzle the grid on screen was built for
 
   function render() {
     closeMenu();
     cancelPress();
     saveGame();
-    const { scrollTop, scrollLeft } = root; // big grids can scroll: stay put after a move
-    root.replaceChildren();
-    const board = document.createElement('div');
-    board.className = 'meow-board';
-    board.appendChild(renderGrid());
-    root.appendChild(board);
-    layout();
-    root.scrollTop = scrollTop;
-    root.scrollLeft = scrollLeft;
+    const grid = root.querySelector('.meow-grid');
+    if (grid && shownRegion === state.region) {
+      paintGrid(grid);
+    } else {
+      shownRegion = state.region;
+      const fresh = buildGrid();
+      paintGrid(fresh);
+      const board = document.createElement('div');
+      board.className = 'meow-board';
+      board.appendChild(fresh);
+      root.replaceChildren(board);
+      layout();
+    }
     ui.refresh();
   }
 
@@ -1047,7 +1076,7 @@ const Meowdoku = (() => {
         { key: 'highlightBlanks', label: 'Blanks', desc: 'Puts a green border on every empty square.' },
         { key: 'highlightObvious', label: 'Obvious', desc: 'Turns a square bright yellow when it must be a cat.' },
         { key: 'autoFill', label: 'Auto-fill', desc: 'Puts a ✕ on the squares a cat rules out as soon as it\'s placed.' },
-        { key: 'joey', label: 'Joey', desc: 'Hides all the lines on the board, softens the colors, and turns off Hint, Check, Fill, Blanks, Obvious, Auto-fill and the Mark options.' },
+        { key: 'joey', label: 'Joey', desc: 'Hides all the lines on the board, softens the colors, and turns off Hint, Check, Fill, Blanks, Obvious, Auto-fill and the Mark row, column and color options.' },
       ],
       get: () => options,
       set: (key, value) => {
@@ -1062,7 +1091,7 @@ const Meowdoku = (() => {
     help: [
       'Place one cat in every row, every column and every color. Cats can\'t touch, not even corner to corner.',
       'Tap a square to mark it off-limits (✕). Double-tap to place a cat.',
-      'Right-click a square, or press and hold it, for its color menu. Know which color holds a row\'s or column\'s cat? Mark the rest of that line off-limits. Know which row or column holds a color\'s cat? Mark the rest of that color. You can also clear everything you put on a color.',
+      'Right-click a square, or press and hold it, for its menu. Mark and Cat do the same as a tap and a double-tap. Know which color holds a row\'s or column\'s cat? Mark the rest of that line off-limits. Know which row or column holds a color\'s cat? Mark the rest of that color. You can also clear everything you put on a color.',
       'In Options, tick Blanks to put a green border on every empty square.',
       'In Options, tick Obvious to turn a square bright yellow when it must be a cat: it\'s the last one open in its row, column or color.',
       'In Options, tick Auto-fill to put a ✕ on every square a cat rules out as soon as you place it. The Fill button does the same whenever you tap it.',
